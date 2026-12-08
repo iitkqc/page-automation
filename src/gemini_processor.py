@@ -24,7 +24,7 @@ class GeminiProcessor:
         )
         
         # Updated to the new Gemma 4 model
-        self.model = os.getenv("MODEL_NAME", "google/gemma-4-31b-it")
+        self.model = os.getenv("MODEL_NAME", "nvidia/nemotron-3.5-lightning-30b-a3b")
 
     def select_top_confessions(self, confessions: List[Confession], max_count=4) -> List[Confession]:
         confessions_text = "\n\n".join(
