@@ -276,64 +276,6 @@ class InstagramPoster:
 
                 return ""
 
-    def pick_generated_comment(self, confession: Confession) -> str:
-        """Pick one generated engagement comment to post."""
-        if not confession.pinned_comments:
-            return ""
-
-        ordered_comments = [
-            confession.pinned_comments.get("discussion_bait", ""),
-            confession.pinned_comments.get("funny", ""),
-            confession.pinned_comments.get("empathetic", ""),
-        ]
-
-        for comment in ordered_comments:
-            cleaned = (comment or "").strip()
-            if not cleaned:
-                continue
-            return cleaned
-
-        return ""
-
-    def post_instagram_comment(self, media_id: str, message: str) -> bool:
-        """Post a comment on a published Instagram media object."""
-        if not media_id or not self.access_token:
-            return False
-
-        url = f"{self.fb_graph_api_base}/{media_id}/comments"
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self.access_token}"
-        }
-        params = {
-            "message": message,
-            "access_token": self.access_token,
-        }
-
-        try:
-            response = requests.post(url, headers=headers, params=params)
-            response.raise_for_status()
-            comment_id = response.json().get("id", "")
-            print(f"Posted comment on media {media_id}: {comment_id or 'created'}")
-            return True
-        except requests.exceptions.RequestException as e:
-            print(f"Error posting comment on media {media_id}: {e}")
-            if hasattr(e, 'response') and e.response is not None:
-                print(f"Response: {e.response.text}")
-            return False
-
-    def post_generated_comments(self, media_id: str, confession: Confession) -> None:
-        """Post one generated comment after publish without failing the main post."""
-        comment = self.pick_generated_comment(confession)
-        if not comment:
-            return
-
-        print(f"Posting generated comment for confession {confession.timestamp}...")
-        time.sleep(3)
-        success = self.post_instagram_comment(media_id, comment)
-        if not success:
-            print("Generated comment failed to post.")
-
     def share_confession_to_story(self, confession: Confession, generator: ConfessionImageGenerator, story_text: str | None = None) -> None:
         """Best-effort story share for confessions flagged as socially resonant."""
         if not confession.story_share_candidate:
@@ -545,7 +487,6 @@ class InstagramPoster:
 
                     post_id = self.publish_instagram_post(media_container_id, retry_delays=[15, 20, 30, 45])
                     if post_id:
-                        self.post_generated_comments(post_id, confession)
                         self.share_confession_to_story(confession, generator, slides[0])
                         print(f"Successfully posted reel for confession {confession.timestamp} to Instagram!")
                         # Clean up local files
@@ -589,7 +530,6 @@ class InstagramPoster:
 
                     post_id = self.publish_instagram_post(media_container_id, retry_delays=[10, 15, 20])
                     if post_id:
-                        self.post_generated_comments(post_id, confession)
                         self.share_confession_to_story(confession, generator, slides[0])
                         print(f"Successfully posted confession {confession.timestamp} to Instagram!")
                         # Clean up local images
