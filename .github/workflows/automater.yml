@@ -2,13 +2,34 @@ name: Confession Instagram Automator
 
 on:
   schedule:
-    - cron: '30 3 * * *'
-    - cron: '30 7 * * *'
-    - cron: '30 11 * * *'
+    # Targets: 9:30 AM, 1:00 PM, 6:00 PM IST (= 04:00, 07:30, 12:30 UTC).
+    # Off-peak minutes are used because GitHub delays cron runs at :00/:30.
+    - cron: '7 4 * * *'    # ~9:37 AM IST
+    - cron: '37 7 * * *'   # ~1:07 PM IST
+    - cron: '37 12 * * *'  # ~6:07 PM IST
   workflow_dispatch:
 
 jobs:
+  # GitHub can delay scheduled runs by hours under load. Skip scheduled runs
+  # that start outside 09:00-20:59 IST so nothing posts at night.
+  time_gate:
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.gate.outputs.ok }}
+    steps:
+    - id: gate
+      run: |
+        hour=$(TZ=Asia/Kolkata date +%-H)
+        if [ "${{ github.event_name }}" != "schedule" ] || { [ "$hour" -ge 9 ] && [ "$hour" -le 20 ]; }; then
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "Skipping: scheduled run started at IST hour $hour (outside 09-20)."
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+        fi
+
   automate_confessions:
+    needs: time_gate
+    if: needs.time_gate.outputs.ok == 'true'
     runs-on: ubuntu-latest
     
     steps:
