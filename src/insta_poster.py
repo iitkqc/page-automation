@@ -1,3 +1,5 @@
+import json
+import random
 import requests
 import os
 import time
@@ -12,6 +14,11 @@ from reel_generator import FfmpegReelGenerator
 
 # --- Configuration ---
 FB_GRAPH_API_BASE = "https://graph.instagram.com/v21.0"
+# The Instagram Audio API is only available on graph.facebook.com
+# (Facebook Login / Unified Login), not on graph.instagram.com.
+IG_AUDIO_API_BASE = "https://graph.facebook.com/v22.0"
+TRENDING_MUSIC_POOL_SIZE = 5
+REEL_ORIGINAL_AUDIO_VOLUME = 1  # API minimum; keeps the baked-in fallback track nearly silent
 INSTAGRAM_PAGE_ID = os.getenv("INSTAGRAM_PAGE_ID")
 MAX_CONFESSION_STORY_SHARES_PER_RUN = 1
 MAX_SUMMARY_STORY_SLIDES = 1
@@ -182,8 +189,44 @@ class InstagramPoster:
             print(f"Response: {response.text}")
             return ""
 
-    def create_instagram_reel(self, video_url: str, caption: str | None, sigma_reply: str | None) -> str:
-        """Create Instagram reel post"""
+    def pick_trending_music(self) -> str:
+        """Return the audio_id of a random pick from the top trending music, or "" on any failure."""
+        if not self.instagram_page_id or not self.access_token:
+            return ""
+
+        try:
+            response = requests.get(
+                f"{IG_AUDIO_API_BASE}/ig_audio",
+                params={
+                    "audio_type": "music",
+                    "user_id": self.instagram_page_id,
+                    "access_token": self.access_token,
+                },
+                timeout=30,
+            )
+            response.raise_for_status()
+            tracks = [t for t in response.json().get("audio", []) if t.get("audio_id")]
+        except (requests.exceptions.RequestException, ValueError) as e:
+            print(f"Could not fetch trending music, using default audio: {e}")
+            if getattr(e, "response", None) is not None:
+                print(f"Response: {e.response.text}")
+            return ""
+
+        pool = tracks[:TRENDING_MUSIC_POOL_SIZE]
+        if not pool:
+            print("No trending music returned, using default audio.")
+            return ""
+
+        track = random.choice(pool)
+        print(f"Selected trending music: {track.get('title')} - {track.get('display_artist')} ({track['audio_id']})")
+        return str(track["audio_id"])
+
+    def create_instagram_reel(self, video_url: str, caption: str | None, sigma_reply: str | None, audio_id: str = "") -> str:
+        """Create Instagram reel post, attaching trending music when audio_id is given.
+
+        If Instagram rejects the audio, retries without it so the reel still posts
+        with the default audio baked into the video.
+        """
         if not self.instagram_page_id or not self.access_token:
             print("Instagram API credentials not set.")
             return ""
@@ -200,17 +243,30 @@ class InstagramPoster:
             'caption': self.build_post_caption(caption, sigma_reply),
         }
         
-        try:
-            response = requests.post(url, headers=headers, json=data)
-            response.raise_for_status()
-            media_container_id = response.json().get('id', '')
-            print(f"Reel media container created: {media_container_id}")
-            return media_container_id
-        except requests.exceptions.RequestException as e:
-            print(f"Error creating reel media container: {e}")
-            if hasattr(e, 'response') and e.response is not None:
-                print(f"Response: {e.response.text}")
-            return ""
+        attempts = [data]
+        if audio_id:
+            with_audio = dict(data)
+            with_audio['audio_configuration'] = json.dumps({
+                "audio_id": audio_id,
+                "audio_volume": 100,
+                "video_volume": REEL_ORIGINAL_AUDIO_VOLUME,
+            })
+            attempts = [with_audio, data]
+
+        for attempt_data in attempts:
+            try:
+                response = requests.post(url, headers=headers, json=attempt_data)
+                response.raise_for_status()
+                media_container_id = response.json().get('id', '')
+                print(f"Reel media container created: {media_container_id}")
+                return media_container_id
+            except requests.exceptions.RequestException as e:
+                print(f"Error creating reel media container: {e}")
+                if hasattr(e, 'response') and e.response is not None:
+                    print(f"Response: {e.response.text}")
+                if attempt_data is not data:
+                    print("Retrying reel container without trending music...")
+        return ""
 
     def create_instagram_story(self, image_url: str) -> str:
         """Create an Instagram story container from an image URL."""
@@ -479,7 +535,8 @@ class InstagramPoster:
                     return False
 
                 # Create Instagram reel post
-                media_container_id = self.create_instagram_reel(reel_url, confession.summary_caption, confession.sigma_reply)
+                trending_audio_id = self.pick_trending_music()
+                media_container_id = self.create_instagram_reel(reel_url, confession.summary_caption, confession.sigma_reply, trending_audio_id)
 
                 if media_container_id:
                     print("Waiting for Instagram to process reel...")
