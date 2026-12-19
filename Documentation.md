@@ -19,6 +19,14 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 3. The model returns five integers from 0 to 4 per entry. [Python](src/model.py) multiplies each by its percentage weight, adds the results and divides by four. For example, `[4, 3, 4, 3, 4]` earns `91.25/100`. Higher sendability breaks ties, then input order. All-zero entries cannot fill a spare slot. The runner logs the winning ratings without including submission text in the score log.
 4. Missing, duplicate or invalid ratings and ambiguous approvals stop publication and leave the batch pending. If all selected posts fail, the batch stays pending. After a completed selection with no winners, regular rows get `Status = 0` so the same five cannot block newer submissions.
 
+### Feed variety
+
+Before each regular attempt the [local selector](src/feed_diversity.py) starts with the best remaining positive score. Exact ties and strong alternatives (at least 75 and at most five points behind) may change order. A different topic from the last feed success comes first within that group. The preceding two topics have smaller penalties. Morning humour, lunch discussions and evening stories get a slight preference based on the actual IST time. The three scheduled opportunities stay the same.
+
+Only successful automation posts, including priority picks, enter the three-topic history. The runner creates a separate `QC feed history` worksheet automatically. If the sheet is unavailable or unfamiliar, it relies on current-run successes. A failed publication still uses one attempt. A blank row behind a processed row may require a manual priority flag to be picked up again. Verify that the post is absent before retrying.
+
+The [decision log](docs/decisions.md) records exact rules, sources and checks. Set `ENABLE_FEED_DIVERSITY=false` locally or the corresponding Actions repository variable to restore base ranking.
+
 ### Optional captions
 
 The existing safety call can suggest one line in the writer’s language. The [caption guide](src/captions.py) asks for a specific observation and defaults to silence when the ending already works or the writer is vulnerable. The ranking model sees only the original submissions and their temporary IDs.
@@ -47,7 +55,8 @@ The class retains its historical name and uses NVIDIA's API for moderation and s
 **Key Methods**:
 - `__init__()` initializes the NVIDIA client
 - `rank_confessions(confessions)` validates and orders scores for approved submissions
-- `select_top_confessions(confessions, max_count=4)` returns the highest scoring eligible submissions
+- `rank_eligible(confessions)` pairs each approved submission with its positive score for the feed selector
+- `select_top_confessions(confessions, max_count=4)` returns the highest scoring eligible submissions in base order
 - `moderate_and_shortlist_confession(confession_text)` moderates content for safety
 
 **Usage**:
@@ -108,7 +117,7 @@ success = poster.schedule_instagram_post(approved_confession)
 - `process_confessions()`: Main workflow method
 - `setup_components()`: Initializes all component classes
 - `moderate_confessions(confessions)`: Processes moderation
-- `schedule_posts(posts)` requires moderation approval before posting
+- `schedule_posts(manual, ranked)` checks all approvals, selects each attempt and returns separate sets of attempted and successful rows
 
 **Usage**:
 ```python

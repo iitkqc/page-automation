@@ -5,6 +5,7 @@ from openai import OpenAI, OpenAIError
 
 from captions import CAPTION_GUIDE, clean_caption
 from content_taxonomy import IITK_CONTENT_CATEGORIES, normalize_category
+from feed_diversity import RankedPost
 from model import (
     Confession,
     ConfessionScore,
@@ -44,7 +45,13 @@ Return ONLY one JSON object with the following fields:
 - category: choose one of {", ".join(IITK_CONTENT_CATEGORIES)}.
   For example, use wing_nostalgia for hall memories, mess_disaster for canteen or
   mess stories, cdc_intern_chaos for internships, fest_energy for clubs or festivals
-  and campus_life if no other category fits.
+  and hall_politics for roommate disputes. Use campus_life if no other topic fits.
+  Use secret_crush for romantic confessions, including unrequited feelings.
+- angle: one of "humour", "discussion", "heartfelt" or "other". Only after deciding
+  safety, describe the main appeal of the original. Use humour for a comic incident,
+  discussion for a genuine campus debate or shared-room dilemma, heartfelt for
+  an emotional memory or relationship, and other when unclear or unsafe.
+  Do not mistake an attack for a debate or an embarrassing rumour for humour.
 - story_share_candidate: JSON boolean. True only for safe, non-identifying material
   with a clear public-interest takeaway. False for routine humour, crushes and gossip.
 - rejection_reason: empty for safe stories, otherwise a short general reason.
@@ -131,23 +138,17 @@ class GeminiProcessor:
         )
         return result.ranked(len(candidates))
 
+    def rank_eligible(self, confessions: list[Confession]) -> list[RankedPost]:
+        """Validate the full batch before pairing approved texts with positive scores."""
+        return [
+            RankedPost(confessions[score.id - 1], score)
+            for score in self.rank_confessions(confessions)
+            if score.weighted_score > 0
+        ]
+
     def select_top_confessions(
         self, confessions: list[Confession], max_count: int = 4
     ) -> list[Confession]:
         if max_count <= 0:
             return []
-        selected = []
-        for score in self.rank_confessions(confessions):
-            if score.weighted_score == 0:
-                break
-            confession = confessions[score.id - 1]
-            selected.append(confession)
-            print(
-                f"Selected candidate {score.id}: {score.weighted_score:.2f}/100 "
-                f"(sendability={score.sendability}, relatability={score.relatability}, "
-                f"storytelling={score.storytelling}, emotional_impact={score.emotional_impact}, "
-                f"iitk_specificity={score.iitk_specificity})."
-            )
-            if len(selected) == max_count:
-                break
-        return selected
+        return [item.post for item in self.rank_eligible(confessions)[:max_count]]

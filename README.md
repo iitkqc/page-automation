@@ -23,6 +23,8 @@ This project automates the process of:
 
 The [selection rubric](Documentation.md#how-confessions-are-selected) gives the most weight to stories a reader would privately send to a friend. Manual picks get priority and still require safety approval.
 
+When scores are close, the runner checks the last three successful feed topics and the time in India. See [editorial decisions and research](docs/decisions.md) for the rules, evidence, evaluation and rollback.
+
 ## Tech Stack
 
 - Python 3.12+
@@ -57,6 +59,7 @@ CLOUDINARY_CLOUD_NAME="YOUR_CLOUDINARY_CLOUD_NAME"
 CLOUDINARY_API_KEY="YOUR_CLOUDINARY_API_KEY"
 CLOUDINARY_API_SECRET="YOUR_CLOUDINARY_API_SECRET"
 MAX_CONFESSION_PER_RUN=2
+ENABLE_FEED_DIVERSITY=true
 ```
 
 ## Google form response sheet header should look like
@@ -66,10 +69,13 @@ MAX_CONFESSION_PER_RUN=2
 
 Write `1` in the `Post` column to give a submission priority. Approved priority rows take the first available slots. The run limit is one or two posts in total. Successful publication clears the priority flag and sets `Status` to `1`. A rejected priority row stays pending for admin review.
 
+The first successful feed post creates a separate `QC feed history` tab. Leave it to the runner. It stores only a version marker and up to three categories. Set the Actions **variable** `ENABLE_FEED_DIVERSITY` to `false` for the original score order without history access.
+
 ## File Structure
 ```
 src/
 ├── gemini_processor.py      # NVIDIA moderation and ranking client
+├── feed_diversity.py       # Topic and IST preferences for near-ties
 ├── selection_prompt.py      # Scoring criteria and examples
 ├── captions.py              # Optional caption guidance and filtering
 ├── model.py                 # Validated responses and weighted totals

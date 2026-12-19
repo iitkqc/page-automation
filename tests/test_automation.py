@@ -75,6 +75,10 @@ class AutomationTests(unittest.TestCase):
         )
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(patch("gemini_processor.OpenAI"))
+        self.build_app()
+        self.regular = [row(i) for i in range(10, 15)]
+
+    def build_app(self):
         self.app = ConfessionAutomation()
         self.app.setup_components = Mock(return_value=True)
         self.app.setup_instagram_token = Mock(return_value=True)
@@ -82,9 +86,9 @@ class AutomationTests(unittest.TestCase):
         self.create = self.app.gemini_processor.client.chat.completions.create
         self.sheet = self.app.google_reader = Mock()
         self.sheet.get_count.return_value = 100
+        self.sheet.load_feed_history.return_value = []
         self.poster = self.app.instagram_poster = Mock()
         self.poster.schedule_instagram_post.return_value = True
-        self.regular = [row(i) for i in range(10, 15)]
 
     def run_batch(self, rows, *answers):
         self.sheet.get_latest_confessions_from_sheet.return_value = rows
@@ -98,17 +102,18 @@ class AutomationTests(unittest.TestCase):
         self.poster.share_text_story.assert_not_called()
         self.sheet.mark_confession_as_processed.assert_not_called()
         self.sheet.increment_count.assert_not_called()
+        self.sheet.save_feed_history.assert_not_called()
 
     def test_only_safe_regular_entries_compete_for_remaining_slot(self):
         rows = [row(20, manual=True), row(21, manual=True), *self.regular]
         reviews = [moderation(c.row_num, c.row_num not in {21, 11}) for c in rows]
         self.run_batch(rows, *reviews, scores(1, 2, 4, 3))
         self.assertEqual(self.create.call_count, 8)
-        batch = json.dumps(self.create.call_args.kwargs["messages"])
-        for number in (20, 21, 11):
-            self.assertNotIn(f"Entry-{number}", batch)
-        for number in (10, 12, 13, 14):
-            self.assertIn(f"Entry-{number}", batch)
+        approved = [c for c in self.regular if c.row_num != 11]
+        self.assertEqual(
+            json.loads(self.create.call_args.kwargs["messages"][1]["content"]),
+            {"candidates": [{"id": i, "text": c.text} for i, c in enumerate(approved, 1)]},
+        )
         self.assertEqual(
             self.poster.schedule_instagram_post.call_args_list,
             [call(rows[0]), call(self.regular[3])],
@@ -128,6 +133,132 @@ class AutomationTests(unittest.TestCase):
             [call(self.regular[1]), call(self.regular[3])],
         )
         self.assertEqual(self.sheet.increment_count.call_count, 2)
+
+    def run_close_scores_with_recent_wing_post(self):
+        self.sheet.load_feed_history.return_value = ["wing_nostalgia", "campus_life", "fest_energy"]
+        reviews = [moderation(c.row_num) for c in self.regular]
+        reviews[1]["category"] = reviews[2]["category"] = "mess rant"
+        batch = scores(4, 4, 4, 2, 1)
+        # Both mess entries score 78.75, exactly five points below the wing entry.
+        for score in batch["scores"]:
+            if score["id"] in (2, 3):
+                score["relatability"] = 2
+        self.run_batch(self.regular, *reviews, batch)
+
+    def test_prior_history_and_each_success_change_the_next_pick(self):
+        self.run_close_scores_with_recent_wing_post()
+        self.assertEqual(
+            self.poster.schedule_instagram_post.call_args_list,
+            [call(self.regular[1]), call(self.regular[0])],
+        )
+        self.assertEqual(
+            self.sheet.save_feed_history.call_args_list,
+            [
+                call(["mess_disaster", "wing_nostalgia", "campus_life"]),
+                call(["wing_nostalgia", "mess_disaster", "wing_nostalgia"]),
+            ],
+        )
+
+    def test_failed_regular_pick_uses_one_attempt_and_keeps_its_row_pending(self):
+        self.poster.schedule_instagram_post.side_effect = [False, True]
+        self.run_close_scores_with_recent_wing_post()
+        self.assertEqual(
+            self.poster.schedule_instagram_post.call_args_list,
+            [call(self.regular[1]), call(self.regular[2])],
+        )
+        self.sheet.save_feed_history.assert_called_once_with(
+            ["mess_disaster", "wing_nostalgia", "campus_life"]
+        )
+        self.sheet.increment_count.assert_called_once_with()
+        statuses = self.sheet.mark_confession_as_processed.call_args_list
+        self.assertNotIn(11, [update.args[0] for update in statuses])
+        self.assertIn(call(12, 1, clear_manual_post=False), statuses)
+
+    def test_only_confirmed_manual_post_breaks_regular_tie(self):
+        for success, winner in ((True, 1), (False, 0)):
+            with self.subTest(manual_success=success):
+                self.build_app()
+                self.sheet.load_feed_history.return_value = ["mess_disaster"]
+                self.poster.schedule_instagram_post.side_effect = [success, True]
+                priority = row(20, manual=True)
+                reviews = [moderation(c.row_num) for c in self.regular]
+                reviews[1]["category"] = "mess_disaster"
+                self.run_batch(
+                    [priority, *self.regular], moderation(20), *reviews, scores(4, 4, 1, 2, 3)
+                )
+                self.assertEqual(
+                    self.poster.schedule_instagram_post.call_args_list,
+                    [call(priority), call(self.regular[winner])],
+                )
+                saves = [call(["wing_nostalgia", "mess_disaster"])]
+                if success:
+                    saves.append(call(["mess_disaster", "wing_nostalgia", "mess_disaster"]))
+                else:
+                    statuses = self.sheet.mark_confession_as_processed.call_args_list
+                    self.assertNotIn(20, [update.args[0] for update in statuses])
+                self.assertEqual(self.sheet.save_feed_history.call_args_list, saves)
+
+    def run_tied_second_slot(self):
+        reviews = [moderation(c.row_num) for c in self.regular]
+        reviews[2]["category"] = "mess_disaster"
+        self.run_batch(self.regular, *reviews, scores(4, 3, 3, 1, 2))
+
+    def test_unreadable_history_uses_only_this_run_without_overwriting_history(self):
+        self.sheet.load_feed_history.return_value = None
+        self.run_tied_second_slot()
+        self.assertEqual(
+            self.poster.schedule_instagram_post.call_args_list,
+            [call(self.regular[0]), call(self.regular[2])],
+        )
+        self.sheet.save_feed_history.assert_not_called()
+
+    def test_disabled_diversity_keeps_score_order_without_history_access(self):
+        os.environ["ENABLE_FEED_DIVERSITY"] = "false"
+        self.build_app()
+        self.run_tied_second_slot()
+        self.assertEqual(
+            self.poster.schedule_instagram_post.call_args_list,
+            [call(self.regular[0]), call(self.regular[1])],
+        )
+        self.sheet.load_feed_history.assert_not_called()
+        self.sheet.save_feed_history.assert_not_called()
+
+    def test_history_errors_never_stop_or_retry_published_posts(self):
+        for failure in ("load_feed_history", "save_feed_history"):
+            with self.subTest(operation=failure):
+                self.build_app()
+                getattr(self.sheet, failure).side_effect = RuntimeError("PRIVATE ERROR")
+                self.run_tied_second_slot()
+                self.assertNotIn("PRIVATE ERROR", self.output.getvalue())
+                self.assertEqual(
+                    self.poster.schedule_instagram_post.call_args_list,
+                    [call(self.regular[0]), call(self.regular[2])],
+                )
+                self.assertEqual(self.sheet.increment_count.call_count, 2)
+                if failure == "load_feed_history":
+                    self.sheet.save_feed_history.assert_not_called()
+
+    def test_first_slot_uses_moderation_angle_without_more_model_calls(self):
+        self.app.max_confession_per_run = 1
+        reviews = [moderation(c.row_num) for c in self.regular]
+        reviews[1]["angle"] = "Discussion"
+        with patch("main.time_slot", return_value="lunch"):
+            self.run_batch(self.regular, *reviews, scores(4, 4, 2, 2, 1))
+        self.poster.schedule_instagram_post.assert_called_once_with(self.regular[1])
+        self.assertEqual(self.create.call_count, 6)
+        self.assertIn("contenders=2 changed=True gap=0.00", self.output.getvalue())
+        self.assertNotIn("angle", self.create.call_args.kwargs["messages"][1]["content"])
+
+    def test_zero_score_cannot_fill_a_slot_for_variety(self):
+        reviews = [moderation(c.row_num, c.row_num < 12) for c in self.regular]
+        reviews[1]["category"] = "mess_disaster"
+        batch = scores(4, 0)
+        batch["scores"][0].update(
+            relatability=0, storytelling=0, emotional_impact=0, iitk_specificity=0
+        )
+        self.run_batch(self.regular, *reviews, batch)
+        self.poster.schedule_instagram_post.assert_called_once_with(self.regular[0])
+        self.sheet.save_feed_history.assert_called_once_with(["wing_nostalgia"])
 
     def test_caption_is_optional_even_on_a_priority_post(self):
         for value in (
@@ -184,6 +315,7 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(all(not c.caption for c in self.regular))
         self.assertEqual(self.create.call_count, 5)
         self.poster.schedule_instagram_post.assert_not_called()
+        self.sheet.save_feed_history.assert_not_called()
         self.poster.share_text_story.assert_not_called()
         self.poster.delete_all_assets.assert_not_called()
         self.sheet.mark_confession_as_processed.assert_has_calls(
@@ -241,6 +373,7 @@ class AutomationTests(unittest.TestCase):
         self.poster.share_text_story.assert_called_once()
         self.assertEqual(self.poster.share_text_story.call_args.args, (expected,))
         self.poster.schedule_instagram_post.assert_not_called()
+        self.sheet.save_feed_history.assert_not_called()
 
     def test_publisher_checks_whole_list_before_first_post(self):
         self.regular[0].moderation_passed = True
@@ -260,6 +393,7 @@ class AutomationTests(unittest.TestCase):
         )
         self.assertEqual(self.poster.schedule_instagram_post.call_count, 2)
         self.sheet.mark_confession_as_processed.assert_not_called()
+        self.sheet.save_feed_history.assert_not_called()
 
     def test_manual_cannot_bypass_unavailable_moderation(self):
         self.create.side_effect = APIConnectionError(

@@ -19,6 +19,7 @@ class Confession:
     rejection_reason: str | None = None
     story_review_reason: str | None = None
     moderation_passed: bool = False
+    angle: str = "other"
 
 
 class ModelResponse(BaseModel):
@@ -36,6 +37,7 @@ class ModerationResponse(ModelResponse):
     story_share_candidate: bool
     story_review_reason: str
     caption: str | None = None
+    angle: str | None = None
 
     @model_validator(mode="after")
     def check_approval(self) -> Self:

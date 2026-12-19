@@ -1,12 +1,18 @@
 import base64
 import os
 import re
+import secrets
 from dataclasses import dataclass
 from typing import List
 
 import gspread
 
+from content_taxonomy import IITK_CONTENT_CATEGORIES
+from feed_diversity import HISTORY_SIZE
 from model import Confession
+
+HISTORY_TAB = "QC feed history"
+HISTORY_MARKER = "qc-feed-v1"
 
 # You'll need to share your Google Sheet with the service account email.
 
@@ -40,6 +46,8 @@ class GoogleFormReader:
         self.sheet_url = sheet_url
         self.client = None
         self.credentials_path = credentials_path
+        self._history_book = None
+        self._history_id = None
 
         if not self.credentials_path:
             self.credentials_path = self.decode_credentials(
@@ -76,6 +84,59 @@ class GoogleFormReader:
     def _get_worksheet(self):
         spreadsheet = self.client.open_by_url(self.sheet_url)
         return spreadsheet.get_worksheet(0)
+
+    def load_feed_history(self) -> list[str] | None:
+        """Defer tab creation until a confirmed post. Never adopt an unfamiliar row."""
+        self._history_book = self._history_id = None
+        book = self.client.open_by_url(self.sheet_url)
+        try:
+            tab = book.worksheet(HISTORY_TAB)
+        except gspread.WorksheetNotFound:
+            self._history_book = book
+            return []
+
+        row = tab.row_values(1, value_render_option=gspread.utils.ValueRenderOption.formula)
+        if (
+            not row or row[0] != HISTORY_MARKER or len(row) > HISTORY_SIZE + 1
+            or any(value not in IITK_CONTENT_CATEGORIES for value in row[1:])
+        ):
+            print("Unrecognized feed history. Leaving the worksheet untouched.")
+            return None
+        self._history_book = book
+        self._history_id = tab.id
+        return row[1:]
+
+    def save_feed_history(self, recent: list[str]) -> None:
+        """Write only a version marker and the latest canonical topic labels."""
+        if not 1 <= len(recent) <= HISTORY_SIZE or any(
+            topic not in IITK_CONTENT_CATEGORIES for topic in recent
+        ):
+            raise ValueError("Invalid feed history")
+        if self._history_book is None:
+            raise RuntimeError("No writable feed history")
+
+        # Add and initialize atomically. A failed write must not leave an empty,
+        # unrecognizable tab. A name or ID collision rejects the entire batch.
+        requests = []
+        sheet_id = self._history_id
+        if sheet_id is None:
+            sheet_id = secrets.randbelow(2**31 - 1) + 1
+            properties = {
+                "sheetId": sheet_id,
+                "title": HISTORY_TAB,
+                "gridProperties": {"rowCount": 1, "columnCount": HISTORY_SIZE + 1},
+            }
+            requests.append({"addSheet": {"properties": properties}})
+
+        cells = [{"userEnteredValue": {"stringValue": key}} for key in [HISTORY_MARKER, *recent]]
+        update = {
+            "start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
+            "rows": [{"values": cells}],
+            "fields": "userEnteredValue",
+        }
+        requests.append({"updateCells": update})
+        self._history_book.batch_update({"requests": requests})
+        self._history_id = sheet_id
 
     def _normalize_header(self, value: str | None) -> str:
         return re.sub(r"[^a-z0-9]+", " ", (value or "").strip().lower()).strip()

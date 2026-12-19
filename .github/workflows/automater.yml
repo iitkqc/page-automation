@@ -9,6 +9,11 @@ on:
     - cron: '37 12 * * *'  # ~6:07 PM IST
   workflow_dispatch:
 
+# Manual and scheduled runs share one queue, counter and recent topic history.
+concurrency:
+  group: qc-feed-publisher
+  cancel-in-progress: false
+
 jobs:
   # GitHub can delay scheduled runs by hours under load. Skip scheduled runs
   # that start outside 09:00-20:59 IST so nothing posts at night.
@@ -64,6 +69,7 @@ jobs:
         CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
         CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
         CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
+        ENABLE_FEED_DIVERSITY: ${{ vars.ENABLE_FEED_DIVERSITY }}
         MAX_CONFESSION_PER_RUN: ${{ secrets.MAX_CONFESSION_PER_RUN }}
         MODERATION_MODEL: ${{ secrets.MODERATION_MODEL }}
         SHORTLISTING_MODEL: ${{ secrets.SHORTLISTING_MODEL }}
