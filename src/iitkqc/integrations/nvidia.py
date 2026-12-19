@@ -1,0 +1,107 @@
+import json
+import os
+
+from openai import OpenAI, OpenAIError
+
+from iitkqc.editorial.captions import clean_caption
+from iitkqc.editorial.diversity import RankedPost
+from iitkqc.editorial.prompts import MODERATION_PROMPT, SCORING_PROMPT
+from iitkqc.editorial.topics import normalize_category
+from iitkqc.media.timing import timing_sentences
+from iitkqc.models import (
+    Confession,
+    ConfessionScore,
+    ConfessionSelectionResponse,
+    ModelResponse,
+    ModerationResponse,
+)
+
+DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
+    """Reject ambiguous JSON, e.g. two conflicting is_safe decisions."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Repeated JSON key")
+        result[key] = value
+    return result
+
+
+class NvidiaReviewer:
+    """Use the existing NVIDIA endpoint for separate moderation and scoring calls."""
+
+    def __init__(self):
+        api_key = os.getenv("NVIDIA_API_KEY")
+        if not api_key:
+            raise ValueError("NVIDIA_API_KEY environment variable not set.")
+        self.client = OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key)
+        self.model = os.getenv("MODEL_NAME") or DEFAULT_MODEL
+
+    def _request_json[T: ModelResponse](self, prompt: str, data: dict, schema: type[T]) -> T:
+        options = {}
+        if self.model == DEFAULT_MODEL:
+            options["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.1,
+                **options,
+            )
+            choice = response.choices[0]
+            if choice.finish_reason != "stop" or not choice.message.content:
+                raise ValueError("Incomplete model response")
+            payload = json.loads(choice.message.content, object_pairs_hook=_unique_keys)
+            return schema.model_validate(payload)
+        except (OpenAIError, ValueError, TypeError, IndexError, AttributeError) as exc:
+            raise RuntimeError(
+                f"{schema.__name__} failed ({type(exc).__name__}). Batch left pending."
+            ) from None
+
+    def review(self, confession_text: str, *, allow_reel: bool = True) -> ModerationResponse:
+        data = {"text": confession_text}
+        sentences = timing_sentences(confession_text) if allow_reel else []
+        if sentences:
+            data["sentences"] = sentences
+        result = self._request_json(MODERATION_PROMPT, data, ModerationResponse)
+        if result.presentation and (
+            not result.is_safe or result.presentation.reveal_start_sentence > len(sentences)
+        ):
+            result.presentation = None
+        result.category = normalize_category(result.category)
+        result.caption = (
+            clean_caption(result.caption, source=confession_text)
+            if result.is_safe and result.presentation is None
+            else ""
+        )
+        return result
+
+    def rank_confessions(self, confessions: list[Confession]) -> list[ConfessionScore]:
+        """Request one rating per approved text. Apply weights and ties locally."""
+        if not confessions:
+            return []
+        if any(item.moderation_passed is not True for item in confessions):
+            raise RuntimeError("Cannot rank a submission without moderation approval.")
+
+        candidates = [
+            {"id": index, "text": item.text} for index, item in enumerate(confessions, start=1)
+        ]
+        result = self._request_json(
+            SCORING_PROMPT, {"candidates": candidates}, ConfessionSelectionResponse
+        )
+        return result.ranked(len(candidates))
+
+    def rank_eligible(self, confessions: list[Confession]) -> list[RankedPost]:
+        """Validate the full batch before pairing approved texts with positive scores."""
+        return [
+            RankedPost(confessions[score.id - 1], score)
+            for score in self.rank_confessions(confessions)
+            if score.weighted_score > 0
+        ]

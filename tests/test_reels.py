@@ -13,13 +13,13 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, ImageChops, ImageStat
 
-from confession_image_generator import ConfessionImageGenerator
-from gemini_processor import GeminiProcessor
-from insta_poster import InstagramPoster
-from main import ConfessionAutomation
-from model import Confession, PunchlinePlan
-from reel_generator import create_reel
-from reel_timing import FPS, reel_beats
+from iitkqc.editorial.review import moderate
+from iitkqc.integrations.instagram import InstagramPoster
+from iitkqc.integrations.nvidia import NvidiaReviewer
+from iitkqc.media.encoder import create_reel
+from iitkqc.media.renderer import ConfessionImageGenerator
+from iitkqc.media.timing import FPS, reel_beats
+from iitkqc.models import Confession, PunchlinePlan
 
 TEXT = "“Midsem ke liye padha?!”  Haan...\nGalat subject tha। 💀"
 PLAN = {
@@ -35,9 +35,8 @@ class PresentationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(patch.dict(os.environ, {"NVIDIA_API_KEY": "offline"}))
-        self.enterContext(patch("gemini_processor.OpenAI"))
-        self.app = ConfessionAutomation()
-        self.processor = self.app.gemini_processor = GeminiProcessor()
+        self.enterContext(patch("iitkqc.integrations.nvidia.OpenAI"))
+        self.processor = NvidiaReviewer()
         self.request = self.processor.client.chat.completions.create
         self.choice = self.request.return_value.choices[0]
         self.choice.finish_reason = "stop"
@@ -60,7 +59,7 @@ class PresentationTests(unittest.TestCase):
     def test_indices_refer_to_exact_original_sentences_in_one_call(self):
         self.reply(PLAN)
         post = Confession("test", 1, TEXT, force_post=True)
-        self.assertEqual(self.app.moderate_confessions([post]), [post])
+        self.assertEqual(moderate(self.processor, [post], set()), [post])
         self.request.assert_called_once()
         payload = json.loads(self.request.call_args.kwargs["messages"][1]["content"])
         self.assertEqual(payload["text"], TEXT)
@@ -84,22 +83,22 @@ class PresentationTests(unittest.TestCase):
         ):
             with self.subTest(plan=plan):
                 self.reply(plan)
-                result = self.processor.moderate_and_shortlist_confession(TEXT)
+                result = self.processor.review(TEXT)
                 self.assertTrue(result.is_safe)
                 self.assertIsNone(result.presentation)
                 self.assertEqual(result.caption, "A syllabus of surprises.")
         self.reply({"invalid": 1}, is_safe="true")
         with self.assertRaises(RuntimeError):
-            self.processor.moderate_and_shortlist_confession(TEXT)
+            self.processor.review(TEXT)
         self.reply(PLAN, is_safe=False, rejection_reason="Unsafe")
-        rejected = self.processor.moderate_and_shortlist_confession(TEXT)
+        rejected = self.processor.review(TEXT)
         self.assertFalse(rejected.is_safe)
         self.assertIsNone(rejected.presentation)
 
     def test_no_hints_for_long_text_or_for_review_stories(self):
         for text, allow_reel in ((TEXT * 10, True), (TEXT, False), ("One line.", True)):
             self.reply(PLAN)
-            result = self.processor.moderate_and_shortlist_confession(text, allow_reel=allow_reel)
+            result = self.processor.review(text, allow_reel=allow_reel)
             payload = json.loads(self.request.call_args.kwargs["messages"][1]["content"])
             self.assertEqual(payload, {"text": text})
             self.assertIsNone(result.presentation)
@@ -129,7 +128,6 @@ class ReelTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "Needs the runner's FFmpeg")
     def test_mp4_has_every_timed_card_in_order_and_the_whole_last_hold(self):
-        # Use small, solid cards to check decoded timing independent of language and fonts.
         with TemporaryDirectory() as directory:
             root = Path(directory)
             colors = ["red", "green", "blue"]
@@ -168,7 +166,7 @@ class ReelTests(unittest.TestCase):
 
     def test_every_format_keeps_the_classic_black_background(self):
         with TemporaryDirectory() as folder:
-            post = Confession("test", 1, TEXT, count=123, sentiment="Positive")
+            post = Confession("test", 1, TEXT, count=123)
             generator = ConfessionImageGenerator(post, folder)
             paths = [generator.create_slide_image(TEXT, 1, 2), generator.create_story_image(TEXT)]
             for name, plan in (("plain", None), ("timed", PunchlinePlan(**PLAN))):
@@ -177,7 +175,6 @@ class ReelTests(unittest.TestCase):
                 paths.extend(generator.create_reel_cards(reel_beats(TEXT, plan), directory))
             for path in paths:
                 with self.subTest(card=path), Image.open(path) as image:
-                    # This margin is outside all text, numbering and progress bars.
                     self.assertIsNone(image.crop((0, 0, 16, image.height)).getbbox())
 
     def test_rendered_card_has_no_premature_reveal(self):
@@ -200,11 +197,11 @@ class ReelTests(unittest.TestCase):
         post = Confession(
             "test", 1, TEXT, moderation_passed=True, presentation=PunchlinePlan(**PLAN)
         )
-        poster.upload_video_to_cloudinary = Mock(return_value="")
+        poster.uploads.upload = Mock(return_value="")
         poster.create_instagram_reel = Mock()
-        with patch("insta_poster.create_reel") as encode:
+        with patch("iitkqc.integrations.instagram.create_reel") as encode:
             encode.side_effect = lambda cards, beats, output: output.touch()
-            self.assertFalse(poster.schedule_instagram_post(post))
+            self.assertFalse(poster.publish_confession(post))
         paths, _, output = encode.call_args.args
         self.assertEqual(len(paths), 3)
         self.assertFalse(output.parent.exists())

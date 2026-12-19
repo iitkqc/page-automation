@@ -10,10 +10,10 @@ from unittest.mock import Mock, patch
 import requests
 from PIL import Image
 
-from confession_image_generator import ConfessionImageGenerator
-from insta_poster import InstagramPoster
-from model import Confession
-from reel_timing import reel_beats
+from iitkqc.integrations.instagram import InstagramPoster
+from iitkqc.media.renderer import ConfessionImageGenerator
+from iitkqc.media.timing import reel_beats
+from iitkqc.models import Confession
 
 LONG = "Never saw this coming! " * 160 + "और फिर? “वो मैं था!”"
 
@@ -26,8 +26,8 @@ class PublicationTests(unittest.TestCase):
         self.poster = InstagramPoster()
         self.poster.instagram_page_id = "test"
         self.poster.access_token = "private-token"
-        self.enterContext(patch("insta_poster.time.sleep"))
-        self.request = self.enterContext(patch("insta_poster.requests.post"))
+        self.enterContext(patch("iitkqc.integrations.instagram.time.sleep"))
+        self.request = self.enterContext(patch("iitkqc.integrations.instagram.requests.post"))
 
     def test_real_render_keeps_every_page_after_ten(self):
         generator = ConfessionImageGenerator(self.post, self.folder)
@@ -57,9 +57,9 @@ class PublicationTests(unittest.TestCase):
 
     def test_over_twenty_holds_everything_before_upload(self):
         self.post.text = LONG * 2
-        self.poster.upload_images_to_cloudinary = Mock()
-        self.assertFalse(self.poster.schedule_instagram_post(self.post))
-        self.poster.upload_images_to_cloudinary.assert_not_called()
+        self.poster.uploads.carousel = Mock()
+        self.assertFalse(self.poster.publish_confession(self.post))
+        self.poster.uploads.carousel.assert_not_called()
         self.request.assert_not_called()
         self.assertIn("Holding", self.output.getvalue())
 
@@ -72,14 +72,14 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(self.request.call_args.kwargs["data"]["children"], ",".join(ids))
 
     def test_missing_upload_never_becomes_a_partial_carousel(self):
-        self.poster.upload_images_to_cloudinary = Mock(return_value=["first", "second"])
+        self.poster.uploads.carousel = Mock(return_value=["first", "second"])
         self.poster.create_instagram_carousel = Mock()
         with patch.object(
             ConfessionImageGenerator,
             "generate_confession_images",
             side_effect=lambda slides: ["file"] * len(slides),
         ):
-            self.assertFalse(self.poster.schedule_instagram_post(self.post))
+            self.assertFalse(self.poster.publish_confession(self.post))
         self.poster.create_instagram_carousel.assert_not_called()
 
     def test_missing_child_id_stops_parent_creation(self):
@@ -94,13 +94,14 @@ class PublicationTests(unittest.TestCase):
         sensitive = "https://example.invalid/?access_token=private-token"
         response = Mock(status_code=400, text=sensitive)
         failure = requests.HTTPError(sensitive, response=response)
-        with patch("insta_poster.requests.get", side_effect=failure):
+        with patch("iitkqc.integrations.instagram.requests.get", side_effect=failure):
             self.assertFalse(self.poster.pick_trending_music())
         self.request.side_effect = failure
         self.assertFalse(self.poster.publish_instagram_post("test"))
         with patch(
-            "insta_poster.cloudinary.uploader.upload", return_value={"secure_url": sensitive}
+            "iitkqc.integrations.uploads.cloudinary.uploader.upload",
+            return_value={"secure_url": sensitive},
         ):
-            self.poster.upload_images_to_cloudinary(["file"], 1)
-            self.poster.upload_video_to_cloudinary("file", 1)
+            self.poster.uploads.carousel(["file"])
+            self.poster.uploads.upload("file", video=True)
         self.assertNotIn("private-token", self.output.getvalue())

@@ -2,83 +2,55 @@ name: Confession Instagram Automator
 
 on:
   schedule:
-    # Targets: 9:30 AM, 1:00 PM, 6:00 PM IST (= 04:00, 07:30, 12:30 UTC).
-    # Off-peak minutes are used because GitHub delays cron runs at :00/:30.
-    - cron: '7 4 * * *'    # ~9:37 AM IST
-    - cron: '37 7 * * *'   # ~1:07 PM IST
-    - cron: '37 12 * * *'  # ~6:07 PM IST
+    - cron: '7 4 * * *'
+    - cron: '37 7 * * *'
+    - cron: '37 12 * * *'
   workflow_dispatch:
 
-# Manual and scheduled runs share one queue, counter and recent topic history.
+permissions:
+  contents: read
+
 concurrency:
   group: qc-feed-publisher
   cancel-in-progress: false
 
 jobs:
-  # GitHub can delay scheduled runs by hours under load. Skip scheduled runs
-  # that start outside 09:00-20:59 IST so nothing posts at night.
   time_gate:
     runs-on: ubuntu-latest
     outputs:
       ok: ${{ steps.gate.outputs.ok }}
     steps:
-    - id: gate
-      run: |
-        hour=$(TZ=Asia/Kolkata date +%-H)
-        if [ "${{ github.event_name }}" != "schedule" ] || { [ "$hour" -ge 9 ] && [ "$hour" -le 20 ]; }; then
-          echo "ok=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "Skipping: scheduled run started at IST hour $hour (outside 09-20)."
-          echo "ok=false" >> "$GITHUB_OUTPUT"
-        fi
+      - id: gate
+        run: |
+          hour=$(TZ=Asia/Kolkata date +%-H)
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]] && ((hour < 9 || hour > 20)); then
+            echo "Scheduled run outside the daytime window in India."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
 
   automate_confessions:
     needs: time_gate
     if: needs.time_gate.outputs.ok == 'true'
     runs-on: ubuntu-latest
-    
     steps:
-    - name: Install FFmpeg and text rendering support
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y ffmpeg libfribidi0 fonts-noto-color-emoji
-
-    - name: Checkout repository
-      uses: actions/checkout@v4
-
-    - name: Install uv
-      uses: astral-sh/setup-uv@v3
-      with:
-        version: "latest"
-
-    - name: Set up Python
-      run: uv python install 3.12
-
-    - name: Install dependencies with uv
-      run: uv sync --frozen
-
-    - name: Run confession automator
-      env:
-        PYTHONUNBUFFERED: "1"
-        GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-        GOOGLE_SHEET_URL: ${{ secrets.GOOGLE_SHEET_URL }}
-        GOOGLE_SHEETS_CREDENTIALS_FILE: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS_FILE }}
-        INSTAGRAM_PAGE_ID: ${{ secrets.INSTAGRAM_PAGE_ID }}
-        INSTAGRAM_APP_ID: ${{ secrets.INSTAGRAM_APP_ID }}
-        INSTAGRAM_APP_SECRET: ${{ secrets.INSTAGRAM_APP_SECRET }}
-        CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
-        CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
-        CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
-        MEM0_API_KEY: ${{ secrets.MEM0_API_KEY }}
-        ENABLE_FEED_DIVERSITY: ${{ vars.ENABLE_FEED_DIVERSITY }}
-        MAX_CONFESSION_PER_RUN: ${{ secrets.MAX_CONFESSION_PER_RUN }}
-        MODERATION_MODEL: ${{ secrets.MODERATION_MODEL }}
-        SHORTLISTING_MODEL: ${{ secrets.SHORTLISTING_MODEL }}
-        NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-        MODEL_NAME: "nvidia/nemotron-3.5-lightning-30b-a3b"
-      run: uv run python src/main.py
-
-    - name: Cleanup generated_images and credentials
-      run: |
-        rm -rf generated_images
-        rm -f google_sheets_credentials.json
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: uv sync --locked --no-dev --no-editable
+      - name: Publish one batch
+        env:
+          PYTHONUNBUFFERED: "1"
+          GOOGLE_SHEET_URL: ${{ secrets.GOOGLE_SHEET_URL }}
+          GOOGLE_SHEETS_CREDENTIALS_FILE: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS_FILE }}
+          INSTAGRAM_PAGE_ID: ${{ secrets.INSTAGRAM_PAGE_ID }}
+          CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+          CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
+          CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
+          MEM0_API_KEY: ${{ secrets.MEM0_API_KEY }}
+          ENABLE_FEED_DIVERSITY: ${{ vars.ENABLE_FEED_DIVERSITY }}
+          MAX_CONFESSION_PER_RUN: ${{ secrets.MAX_CONFESSION_PER_RUN }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: uv run --no-sync iitkqc publish

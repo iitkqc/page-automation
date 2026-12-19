@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from insta_poster import InstagramPoster
+from iitkqc.integrations.instagram import InstagramPoster
 
 CAPTION = "Three semesters of character development for this ending."
 
@@ -18,7 +18,7 @@ class CaptionPayloadTests(unittest.TestCase):
         self.poster = InstagramPoster()
         self.poster.instagram_page_id = "offline-page"
         self.poster.access_token = "offline-token"
-        self.post = self.enterContext(patch("insta_poster.requests.post"))
+        self.post = self.enterContext(patch("iitkqc.integrations.instagram.requests.post"))
         self.post.return_value.json.return_value = {"id": "container"}
 
     def feed_payloads(self, **kwargs):

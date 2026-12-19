@@ -1,0 +1,13 @@
+name: Set up QC
+description: Install the Python runtime and native media dependencies on Ubuntu.
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+      with:
+        version: "0.13.15"
+    - shell: bash
+      run: |
+        uv python install
+        sudo apt-get update
+        sudo apt-get install -y ffmpeg libfribidi0 fonts-noto-color-emoji

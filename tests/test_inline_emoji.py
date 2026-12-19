@@ -3,12 +3,13 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw, ImageFont
 
-from inline_emoji import _emoji_font, draw_line, line_bbox
+from iitkqc.media.emoji import _emoji_font, draw_line, line_bbox
+from iitkqc.media.renderer import FONT_PATH
 
 
 class InlineEmojiTests(unittest.TestCase):
     def setUp(self):
-        self.font = ImageFont.truetype("assets/NotoSansDevanagari-Regular.ttf", 48)
+        self.font = ImageFont.truetype(FONT_PATH, 48)
 
     def assert_matches_pillow(self, text):
         image = Image.new("RGB", (650, 100))
@@ -26,7 +27,7 @@ class InlineEmojiTests(unittest.TestCase):
             self.assert_matches_pillow(text)
 
     def test_missing_color_font_uses_pillow(self):
-        with patch("inline_emoji._emoji_font", return_value=None):
+        with patch("iitkqc.media.emoji._emoji_font", return_value=None):
             self.assert_matches_pillow("OK 😂❤️")
 
     def test_common_emoji_are_visible_at_text_size(self):

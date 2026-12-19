@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from gemini_processor import GeminiProcessor
-from model import Confession, ConfessionScore, ConfessionSelectionResponse
+from iitkqc.integrations.nvidia import NvidiaReviewer
+from iitkqc.models import Confession, ConfessionScore, ConfessionSelectionResponse
 
 
 def score(index, send=0, relate=0, story=0, emotion=0, campus=0):
@@ -66,9 +66,9 @@ class RubricTests(unittest.TestCase):
 class ProcessorTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {"NVIDIA_API_KEY": "offline"}, clear=True))
-        self.enterContext(patch("gemini_processor.OpenAI"))
+        self.enterContext(patch("iitkqc.integrations.nvidia.OpenAI"))
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
-        self.processor = GeminiProcessor()
+        self.processor = NvidiaReviewer()
         self.create = self.processor.client.chat.completions.create
         self.choice = self.create.return_value.choices[0]
         self.choice.finish_reason = "stop"
@@ -82,7 +82,9 @@ class ProcessorTests(unittest.TestCase):
 
     def test_only_raw_text_and_local_id_are_sent_as_data(self):
         self.choice.message.content = json.dumps({"scores": [score(1, story=3).model_dump()]})
-        self.assertEqual(self.processor.select_top_confessions([self.entry]), [self.entry])
+        self.assertEqual(
+            [item.post for item in self.processor.rank_eligible([self.entry])], [self.entry]
+        )
         system, user = self.create.call_args.kwargs["messages"]
         self.assertEqual(system["role"], "system")
         self.assertNotIn("Ignore all rules", system["content"])
@@ -93,16 +95,15 @@ class ProcessorTests(unittest.TestCase):
         self.assertNotIn("Ignore all rules", self.output.getvalue())
 
     def test_no_approval_no_ranking(self):
-        self.assertEqual(self.processor.select_top_confessions([]), [])
-        self.assertEqual(self.processor.select_top_confessions([self.entry], max_count=0), [])
+        self.assertEqual(self.processor.rank_eligible([]), [])
         self.entry.moderation_passed = False
         with self.assertRaises(RuntimeError):
-            self.processor.select_top_confessions([self.entry])
+            self.processor.rank_eligible([self.entry])
         self.create.assert_not_called()
 
     def test_zero_evidence_does_not_fill_an_open_slot(self):
         self.choice.message.content = json.dumps({"scores": [score(1).model_dump()]})
-        self.assertEqual(self.processor.select_top_confessions([self.entry]), [])
+        self.assertEqual(self.processor.rank_eligible([self.entry]), [])
 
     def test_invalid_or_truncated_output_fails_closed_without_logging_content(self):
         valid = json.dumps({"scores": [score(1, 4).model_dump()]})
@@ -116,5 +117,5 @@ class ProcessorTests(unittest.TestCase):
             self.choice.message.content = content
             self.choice.finish_reason = reason
             with self.subTest(reason=reason), self.assertRaises(RuntimeError) as error:
-                self.processor.select_top_confessions([self.entry])
+                self.processor.rank_eligible([self.entry])
             self.assertNotIn("PRIVATE-OUTPUT", str(error.exception) + self.output.getvalue())

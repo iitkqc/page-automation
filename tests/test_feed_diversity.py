@@ -7,9 +7,9 @@ from unittest.mock import Mock, patch
 
 import gspread
 
-from feed_diversity import IST, RankedPost, choose_next, matches_slot, time_slot
-from google_form_reader import HISTORY_MARKER, HISTORY_TAB, GoogleFormReader
-from model import Confession, ConfessionScore
+from iitkqc.editorial.diversity import IST, RankedPost, choose_next, matches_slot, time_slot
+from iitkqc.integrations.sheets import HISTORY_MARKER, HISTORY_TAB, SubmissionSheet
+from iitkqc.models import Confession, ConfessionScore
 
 
 def entry(topic, ratings=(3, 3, 3, 3, 3), angle="other", index=1):
@@ -28,7 +28,6 @@ def entry(topic, ratings=(3, 3, 3, 3, 3), angle="other", index=1):
 
 class DiversityTests(unittest.TestCase):
     def test_every_reachable_score_pair_respects_quality_and_adjacency(self):
-        # One representative for each positive total from all 5**5 rating vectors.
         ratings = {}
         for vector in product(range(5), repeat=5):
             total = entry("secret_crush", vector).score.weighted_score
@@ -61,26 +60,25 @@ class DiversityTests(unittest.TestCase):
                 self.assertEqual(time_slot(now), expected)
 
     def test_weak_batch_only_reorders_exact_ties(self):
-        leader = entry("crush", (3, 2, 3, 4, 3))  # 73.75
-        close = entry("mess rant", (3, 3, 3, 3, 2))  # 72.5
+        leader = entry("crush", (3, 2, 3, 4, 3))
+        close = entry("mess rant", (3, 3, 3, 3, 2))
         tied = entry("mess rant", (3, 2, 3, 4, 3))
         for alternative, expected in [(close, leader), (tied, tied)]:
             self.assertIs(choose_next([leader, alternative], ["secret_crush"], "lunch"), expected)
 
     def test_gap_and_floor_are_inclusive_and_cannot_drift(self):
-        leader = entry("crush", (3, 3, 4, 3, 3))  # 80
-        at_floor = entry("mess rant")  # 75
-        below = entry("wing_nostalgia", (3, 2, 3, 4, 3))  # 73.75
+        leader = entry("crush", (3, 3, 4, 3, 3))
+        at_floor = entry("mess rant")
+        below = entry("wing_nostalgia", (3, 2, 3, 4, 3))
         self.assertIs(choose_next([leader, at_floor], ["secret_crush"], "evening"), at_floor)
         self.assertIs(choose_next([at_floor, below], ["mess_disaster"], "evening"), at_floor)
-        # A suite of near-ties cannot pull the last candidate into the window.
-        top = entry("crush", (3, 4, 4, 3, 3))  # 85
-        outside = entry("mess rant", (3, 3, 3, 4, 3))  # 78.75
+        top = entry("crush", (3, 4, 4, 3, 3))
+        outside = entry("mess rant", (3, 3, 3, 4, 3))
         self.assertIs(choose_next([top, leader, outside], ["secret_crush"], "lunch"), top)
 
     def test_old_matches_decay_and_never_stack(self):
-        top = entry("crush", (3, 3, 3, 3, 4))  # 77.5
-        fresh = entry("mess rant")  # 75
+        top = entry("crush", (3, 3, 3, 3, 4))
+        fresh = entry("mess rant")
         for age, winner in ((1, fresh), (2, top), (3, top)):
             recent = ["campus_life"] * age + ["secret_crush"]
             self.assertIs(choose_next([top, fresh], recent, "off"), winner)
@@ -121,7 +119,7 @@ class DiversityTests(unittest.TestCase):
 
 class HistorySheetTests(unittest.TestCase):
     def setUp(self):
-        self.reader = GoogleFormReader.__new__(GoogleFormReader)
+        self.reader = SubmissionSheet.__new__(SubmissionSheet)
         self.reader.client = Mock()
         self.reader.sheet_url = "offline"
         self.book = self.reader.client.open_by_url.return_value

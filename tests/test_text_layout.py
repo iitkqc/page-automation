@@ -2,19 +2,19 @@
 
 import unittest
 
-from text_layout import graphemes, paginate, sentence_spans
+from iitkqc.media.layout import graphemes, paginate, sentence_spans
 
 
 class SentenceTests(unittest.TestCase):
     def test_preserves_quoted_endings_and_unpunctuated_paragraphs(self):
         parts = [
-            '  “Sach mein?!”\t',
-            'Haan...  ',
-            'वह बोला, “कल।”\r\n',
-            'बात खत्म।',
-            'फिर नहीं॥\n\n',
-            'One more thing\r\n',
-            'Bas itna hi  ',
+            "  “Sach mein?!”\t",
+            "Haan...  ",
+            "वह बोला, “कल।”\r\n",
+            "बात खत्म।",
+            "फिर नहीं॥\n\n",
+            "One more thing\r\n",
+            "Bas itna hi  ",
         ]
         self.assertEqual(sentence_spans("".join(parts)), parts)
 
