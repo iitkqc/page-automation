@@ -69,6 +69,18 @@ The [publishing workflow](../.github/workflows/automater.yml) requests runs at 0
 
 After setup, an operator can deliberately publish from the repository root with `uv run --locked --no-dev iitkqc publish`. A local command bypasses the GitHub concurrency group. Avoid running it alongside the scheduled job. The command checks required settings before opening the sheet.
 
+## Replace the Instagram token
+
+The token in the first tab's last header cell is not a GitHub secret, so GitHub cannot hide it automatically, and this repository's Actions logs are public. The publisher registers the token with the runner as a masked value before using it, and again after the refresh on the 28th. Instagram requests send it in a header, and failures print status codes, never request URLs or exception text. Keep it that way.
+
+If a log, screenshot or message may have contained the token:
+
+1. Remove the app's access to the Instagram account. In the Instagram app this is under **Website permissions › Apps and websites**. A new token alone is not enough, because anyone holding a copied long-lived token can keep refreshing it while it remains valid.
+2. In the Meta App Dashboard, open **Instagram › API setup with Instagram business login** and click **Generate token** for the account. Add the account again first if it is no longer listed. Dashboard tokens are long-lived (60 days).
+3. Paste the new token over the old value in that header cell, with no spaces or quotes. The next run reads it from there.
+4. Delete every Actions log that contains the old value (`DELETE /repos/{owner}/{repo}/actions/runs/{run_id}/logs`). Check the account's recent posts, comments and messages for activity nobody on the team made.
+5. Confirm that the next run does not stop during `Instagram token setup`, and that its log shows `***` rather than the token.
+
 ## Recover a failed run
 
 1. **Check Instagram first.** A timeout can occur after Instagram accepted the post. An unresolved `publishing` or `uncertain` record blocks the whole run because that attempt may already have used the next post number. Pause publishing while reconciling the sheet.

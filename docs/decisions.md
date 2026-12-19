@@ -1,5 +1,15 @@
 # QC decisions and research
 
+## 2026-12-19 · Hide the Instagram token in Actions logs
+
+**Sources and limits.** The publishing workflow reads the Instagram token from the sheet, so GitHub cannot mask it the way it masks repository secrets. Releases before 2026-12-19 printed a failed trending-music request together with its URL, which contained the token. The affected public run logs were deleted on 2026-12-19, and the token needs replacing. GitHub's [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) send `::add-mask::` to the runner over standard output, once per value per job. Masking only applies to output written after registration. It cannot protect copies made earlier, artifacts or other services' logs.
+
+**Chosen rule.** Inside GitHub Actions, register the sheet token, its URL-encoded form and any refreshed token with `::add-mask::`. This happens before the token is used or written back. Nothing is printed outside Actions. Instagram requests keep sending the token in an authorization header, and failures print only status codes. Replace the token whenever a log may have contained it, following the [operations guide](operations.md#replace-the-instagram-token).
+
+**Verification.** [CLI tests](../tests/test_cli.py) check that both tokens are masked before refresh and write-back, and that nothing is printed outside Actions. The [publishing tests](../tests/test_publishing.py) check that token values never appear in printed output, including the trending-music failure path. After deployment, search new run logs for `IGAA` and `access_token=`; only `***` should appear.
+
+**Reversal.** Removing the registration would not change publishing, but an accidental print of the token would then be readable in public logs. Keep it while the repository or its logs are public.
+
 ## 2026-12-19 · Require completed evidence before changing the production model
 
 **Sources and limits.** The [current-endpoint attempt](evaluations/2026-12-19-current.json) records the model ID observed in the provider's public catalog, the fixed comparison and its predeclared rollout rule. The workflow was cancelled at its configured 20-minute job limit. Artifact upload was skipped, and no completed group marker or evaluation report was available. Request counts, completed observations and the cause of the delay are unknown. This result cannot establish model safety, quality or availability to the publishing workflow.

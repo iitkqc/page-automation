@@ -5,6 +5,7 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 
@@ -26,15 +27,33 @@ REQUIRED = (
 )
 
 
+def hide_in_actions_log(secret: str) -> None:
+    """Make GitHub Actions print *** wherever this value would appear in the run log.
+
+    Repository secrets are hidden automatically, but the Instagram token is read from the
+    sheet, so the runner cannot know it is secret until it receives this command. The
+    command itself is not shown in the log. The URL-encoded form is hidden as well because
+    the original leak came from a printed request URL.
+    """
+    if os.getenv("GITHUB_ACTIONS") != "true":
+        return
+    for variant in sorted({secret, quote(secret, safe="")}):
+        for line in variant.splitlines():
+            if line.strip():
+                print(f"::add-mask::{line}", flush=True)
+
+
 def configure_token(sheet: SubmissionSheet, poster: InstagramPoster, today: datetime) -> None:
     token = sheet.get_instagram_access_token()
     if not token:
         raise RuntimeError("Missing Instagram token")
+    hide_in_actions_log(token)
     poster.access_token = token
     if today.day == 28:
         refreshed = poster.refresh_instagram_access_token()
         if not refreshed:
             raise RuntimeError("Instagram token refresh failed")
+        hide_in_actions_log(refreshed)
         sheet.set_instagram_access_token(refreshed)
         poster.access_token = refreshed
 

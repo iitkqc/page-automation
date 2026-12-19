@@ -1,7 +1,7 @@
 import io
 import os
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from unittest.mock import Mock, patch
 
@@ -33,6 +33,38 @@ class TokenTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             configure_token(self.sheet, self.poster, datetime(2026, 1, 28))
         self.sheet.set_instagram_access_token.assert_not_called()
+
+    def test_actions_log_hides_both_tokens_before_they_can_be_used(self):
+        os.environ["GITHUB_ACTIONS"] = "true"
+        self.sheet.get_instagram_access_token.return_value = "IGAA+sheet/token="
+        log = io.StringIO()
+        hidden_sheet_token = [
+            "::add-mask::IGAA+sheet/token=",
+            "::add-mask::IGAA%2Bsheet%2Ftoken%3D",
+        ]
+
+        def refresh():
+            self.assertCountEqual(log.getvalue().splitlines(), hidden_sheet_token)
+            return "IGAArenewed"
+
+        def save(token):
+            self.assertIn(f"::add-mask::{token}", log.getvalue().splitlines())
+
+        self.poster.refresh_instagram_access_token.side_effect = refresh
+        self.sheet.set_instagram_access_token.side_effect = save
+        with redirect_stdout(log):
+            configure_token(self.sheet, self.poster, datetime(2026, 1, 28))
+        self.assertCountEqual(
+            log.getvalue().splitlines(), [*hidden_sheet_token, "::add-mask::IGAArenewed"]
+        )
+        self.sheet.set_instagram_access_token.assert_called_once_with("IGAArenewed")
+
+    def test_token_is_never_printed_outside_actions(self):
+        self.poster.refresh_instagram_access_token.return_value = "renewed"
+        log = io.StringIO()
+        with redirect_stdout(log):
+            configure_token(self.sheet, self.poster, datetime(2026, 1, 28))
+        self.assertEqual(log.getvalue(), "")
 
 
 class CommandTests(unittest.TestCase):
