@@ -14,6 +14,7 @@ from openai import APIConnectionError
 
 from iitkqc.integrations.instagram import InstagramPoster
 from iitkqc.integrations.nvidia import NvidiaReviewer
+from iitkqc.integrations.queue_tab import QueueEntry
 from iitkqc.models import Confession
 from iitkqc.pipeline import Pipeline
 
@@ -91,9 +92,11 @@ class AutomationTests(unittest.TestCase):
             diversity=os.environ.get("ENABLE_FEED_DIVERSITY") != "false",
         )
         self.create = self.app.reviewer.client.chat.completions.create
+        self.create.reset_mock(side_effect=True)
 
     def run_batch(self, rows, *answers):
         self.sheet.pending_submissions.return_value = rows
+        self.sheet.queue_entries = {post.row_num: QueueEntry(post.row_num, "") for post in rows}
         if answers:
             self.create.side_effect = chain(
                 map(completion, answers), repeat(completion(answers[-1]))
@@ -103,6 +106,8 @@ class AutomationTests(unittest.TestCase):
     def assert_no_publication_or_writes(self):
         self.poster.publish_confession.assert_not_called()
         self.poster.share_text_story.assert_not_called()
+        self.sheet.save_queue.assert_not_called()
+        self.sheet.begin_attempt.assert_not_called()
         self.sheet.mark_skipped.assert_not_called()
         self.sheet.record_post.assert_not_called()
         self.sheet.save_feed_history.assert_not_called()
@@ -127,7 +132,10 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(winner.story_share_candidate)
         self.sheet.record_post.assert_any_call(rows[0])
         self.sheet.record_post.assert_any_call(winner)
-        self.sheet.mark_skipped.assert_called_once_with([10, 11, 12, 14])
+        self.sheet.mark_skipped.assert_called_once_with([11])
+        self.assertEqual(self.sheet.queue_entries[10].state, "review")
+        for number in (12, 14):
+            self.assertEqual(self.sheet.queue_entries[number].state, "ready")
 
     def test_top_two_post_in_rank_order_even_with_higher_configured_limit(self):
         reviews = [moderation(c.row_num) for c in self.regular]
@@ -172,7 +180,11 @@ class AutomationTests(unittest.TestCase):
         self.sheet.save_feed_history.assert_called_once_with(
             ["mess_disaster", "wing_nostalgia", "campus_life"]
         )
-        self.sheet.mark_skipped.assert_called_once_with([10, 13, 14])
+        self.sheet.mark_skipped.assert_not_called()
+        self.sheet.record_failure.assert_called_once_with(
+            self.regular[1], uncertain=False, review=False
+        )
+        self.assertEqual(self.sheet.queue_entries[14].state, "review")
         self.sheet.record_post.assert_called_once_with(self.regular[2])
 
     def test_only_confirmed_manual_post_breaks_regular_tie(self):
@@ -195,7 +207,7 @@ class AutomationTests(unittest.TestCase):
                 if success:
                     saves.append(call(["mess_disaster", "wing_nostalgia", "mess_disaster"]))
                 else:
-                    self.assertNotIn(20, self.sheet.mark_skipped.call_args.args[0])
+                    self.sheet.mark_skipped.assert_not_called()
                     self.sheet.record_post.assert_called_once_with(self.regular[winner])
                 self.assertEqual(self.sheet.save_feed_history.call_args_list, saves)
 
@@ -302,12 +314,24 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(self.poster.publish_confession.call_count, 2)
         self.assertEqual(self.create.call_count, 7)
 
-    def test_empty_or_underfilled_regular_queue(self):
-        for rows in ([], self.regular[:4]):
-            with self.subTest(count=len(rows)):
-                self.run_batch(rows)
-                self.create.assert_not_called()
-                self.assert_no_publication_or_writes()
+    def test_empty_queue(self):
+        self.assertTrue(self.run_batch([]))
+        self.create.assert_not_called()
+        self.assert_no_publication_or_writes()
+
+    def test_adaptive_attempt_limits_with_one_through_five_pending(self):
+        for size, expected in enumerate((1, 1, 1, 2, 2), start=1):
+            with self.subTest(size=size):
+                self.build_app()
+                batch = self.regular[:size]
+                self.assertTrue(
+                    self.run_batch(
+                        batch, *(moderation(p.row_num) for p in batch), scores(*([3] * size))
+                    )
+                )
+                self.assertEqual(self.poster.publish_confession.call_count, expected)
+                self.sheet.mark_skipped.assert_not_called()
+                self.assertEqual(self.create.call_count, size + 1)
 
     def test_all_unsafe_skips_ranking(self):
         reviews = [moderation(c.row_num, False) for c in self.regular]
@@ -432,8 +456,20 @@ class AutomationTests(unittest.TestCase):
         self.sheet.mark_skipped.assert_not_called()
         self.assertIn("Reconcile sheet row 20", self.output.getvalue())
 
-    def test_priority_only_and_underfilled_batches_do_not_close_the_queue(self):
+    def test_priority_and_single_regular_can_share_a_run(self):
+        priority = row(20, True)
+        self.assertTrue(
+            self.run_batch([priority, self.regular[0]], moderation(20), moderation(10), scores(3))
+        )
+        self.assertEqual(
+            self.poster.publish_confession.call_args_list, [call(priority), call(self.regular[0])]
+        )
+        self.sheet.mark_skipped.assert_not_called()
+
+    def test_priority_filling_last_slot_leaves_the_queue_open(self):
+        self.app.max_posts = 1
         self.assertTrue(self.run_batch([row(20, True), *self.regular[:4]], moderation(20)))
+        self.assertEqual(self.create.call_count, 1)
         self.sheet.mark_skipped.assert_not_called()
         self.sheet.record_post.assert_called_once()
         self.assertEqual(self.sheet.record_post.call_args.args[0].count, 101)

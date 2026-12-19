@@ -1,7 +1,7 @@
-"""Local editorial preferences over validated, positive scores in base rank order."""
+"""Local queue priority and editorial preferences over validated scores."""
 
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from iitkqc.editorial.topics import normalize_category
@@ -10,7 +10,10 @@ from iitkqc.models import Confession, ConfessionScore
 IST = ZoneInfo("Asia/Kolkata")
 REPEAT_PENALTIES = (0, 2.5, 1.25)
 HISTORY_SIZE = len(REPEAT_PENALTIES)
+REVIEW_FLOOR = 50
+QUALITY_FLOOR = 65
 STRONG_SCORE = 75
+EXCEPTIONAL_SCORE = 85
 MAX_GAP = 5
 SLOT_BONUS = 1.25
 LUNCH_TOPICS = {
@@ -27,10 +30,64 @@ EVENING_TOPICS = {"secret_crush", "wing_nostalgia", "convocation_feels"}
 class RankedPost:
     post: Confession
     score: ConfessionScore
+    age_bonus: int = 0
+
+    @property
+    def priority_score(self) -> float:
+        return self.score.weighted_score + self.age_bonus
 
     @property
     def topic(self) -> str:
         return normalize_category(self.post.category)
+
+
+def _age_bonus(age: timedelta) -> int:
+    if age >= timedelta(hours=24):
+        return 10
+    if age >= timedelta(hours=12):
+        return 6
+    if age >= timedelta(hours=6):
+        return 3
+    return 0
+
+
+def prioritize(
+    ranked: list[RankedPost], submitted_at: dict[int, datetime], now: datetime
+) -> list[RankedPost]:
+    """Recompute queue priority without changing the quality ratings."""
+    ages = {}
+    candidates = []
+    for item in ranked:
+        row = item.post.row_num
+        submitted = submitted_at.get(row)
+        age = timedelta()
+        if (
+            submitted is not None
+            and submitted.utcoffset() is not None
+            and now.utcoffset() is not None
+        ):
+            age = now.astimezone(UTC) - submitted.astimezone(UTC)
+        ages[row] = age
+        candidates.append(replace(item, age_bonus=_age_bonus(age)))
+    return sorted(
+        candidates,
+        key=lambda item: (
+            item.priority_score,
+            item.score.weighted_score,
+            item.score.sendability,
+            ages[item.post.row_num],
+        ),
+        reverse=True,
+    )
+
+
+def regular_limit(size: int, ranked: list[RankedPost]) -> int:
+    """Cap regular attempts by distinct batch size and eligible raw scores."""
+    if size <= 0 or not ranked:
+        return 0
+    if size == 3 and sum(item.score.weighted_score >= EXCEPTIONAL_SCORE for item in ranked) >= 2:
+        return 2
+    return min(len(ranked), 2 if size >= 4 else 1)
 
 
 def time_slot(now: datetime) -> str:
@@ -63,9 +120,15 @@ def matches_slot(candidate: RankedPost, slot: str) -> bool:
 
 def close_contenders(ranked: list[RankedPost]) -> list[RankedPost]:
     """Weak batches allow exact ties only. Never chain gaps between runners-up."""
-    best = ranked[0].score.weighted_score
-    cutoff = max(STRONG_SCORE, best - MAX_GAP) if best >= STRONG_SCORE else best
-    return [item for item in ranked if item.score.weighted_score >= cutoff]
+    leader = ranked[0]
+    if leader.score.weighted_score < STRONG_SCORE:
+        return [item for item in ranked if item.priority_score == leader.priority_score]
+    cutoff = leader.priority_score - MAX_GAP
+    return [
+        item
+        for item in ranked
+        if item.score.weighted_score >= STRONG_SCORE and item.priority_score >= cutoff
+    ]
 
 
 def choose_next(ranked: list[RankedPost], recent: list[str], slot: str) -> RankedPost:
@@ -77,7 +140,7 @@ def choose_next(ranked: list[RankedPost], recent: list[str], slot: str) -> Ranke
         age = history.index(topic) if topic in history else None
         penalty = REPEAT_PENALTIES[age] if age is not None else 0
         match = matches_slot(candidate, slot)
-        adjusted = candidate.score.weighted_score - penalty + (SLOT_BONUS if match else 0)
+        adjusted = candidate.priority_score - penalty + (SLOT_BONUS if match else 0)
         return (age != 0, adjusted, -penalty, match)
 
     return max(close_contenders(ranked), key=preference)

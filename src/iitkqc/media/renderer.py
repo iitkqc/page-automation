@@ -21,6 +21,10 @@ REEL_TEXT = (249, 248, 244)
 AMBER = (255, 203, 94)
 
 
+class MediaReviewRequired(ValueError):
+    """The complete source cannot be represented by the current media layout."""
+
+
 def _canvas(height: int) -> Image.Image:
     return Image.new("RGB", (WIDTH, height), BLACK)
 
@@ -103,7 +107,7 @@ class _Panel:
     def draw_centered(self, draw, text: str, start_size: int) -> None:
         layout = self.fit(draw, [text], start_size)
         if layout is None:
-            raise ValueError("Text cannot fit the readable panel")
+            raise MediaReviewRequired("Text cannot fit the readable panel")
         lines = layout.groups[0]
         boxes = [line_bbox(draw, line, layout.font) for line in lines]
         y = (self.top + self.bottom - layout.height) // 2 - min(box[1] for box in boxes)
@@ -141,7 +145,7 @@ def _draw_slide_indicator(draw, slide_num: int, total_slides: int) -> None:
 def _reel_layout(draw, beats: list[Beat]) -> _Layout:
     layout = REEL.fit(draw, [beat.text for beat in beats], start_size=76)
     if layout is None:
-        raise ValueError("Reel cannot fit without clipping")
+        raise MediaReviewRequired("Reel cannot fit without clipping")
 
     for group, beat in zip(layout.groups, beats, strict=True):
         if len(group) < 2 or " " in group[-1] or "\n" in beat.text.strip():
@@ -193,9 +197,12 @@ class ConfessionImageGenerator:
             return SLIDE.fit(draw, [text], SLIDE.min_size) is not None
 
         text = self.confession.text
-        pages = paginate(text, MAX_REEL_CHARS, fits)
+        try:
+            pages = paginate(text, MAX_REEL_CHARS, fits)
+        except ValueError:
+            raise MediaReviewRequired("Cannot fit the source text without clipping") from None
         if not pages or "".join(pages) != text:
-            raise ValueError("Cannot render the entire confession")
+            raise MediaReviewRequired("Cannot render the entire confession")
         return pages
 
     def create_slide_image(self, text: str, slide_num: int, total_slides: int) -> str:
@@ -210,7 +217,7 @@ class ConfessionImageGenerator:
     def generate_confession_images(self, slides: list[str] | None = None) -> list[str]:
         pages = self.split_text_into_slides() if slides is None else slides
         if not pages or len(pages) > MAX_CAROUSEL_ITEMS or "".join(pages) != self.confession.text:
-            raise ValueError("Cannot publish an incomplete or oversized carousel")
+            raise MediaReviewRequired("Cannot publish an incomplete or oversized carousel")
         return [
             self.create_slide_image(page, index, len(pages))
             for index, page in enumerate(pages, start=1)
@@ -248,7 +255,7 @@ class ConfessionImageGenerator:
     def create_reel_cards(self, beats: list[Beat], directory: Path) -> list[Path]:
         """Use the final card's layout so earlier lines stay put across reveals."""
         if "".join(beat.text for beat in beats) != self.confession.text:
-            raise ValueError("The Reel must contain the complete confession")
+            raise MediaReviewRequired("The Reel must contain the complete confession")
         template = _canvas(PORTRAIT_HEIGHT)
         draw = ImageDraw.Draw(template)
         header = _font(32)

@@ -14,18 +14,53 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 
 ## What happens on each run
 
-1. The runner checks each eligible submission separately. The safety prompt considers the original text, including identifying clues, before it can compete. Approved `Post = 1` rows get priority in sheet order. Rejected priority rows stay pending. The runner skips repeated text within a run after normalizing case and whitespace.
-2. If slots remain, the regular queue still needs five pending entries and the 60-character minimum still applies to each. One ranking call receives only approved text and temporary IDs. There are no per-criterion calls. A public rejection Story, if proposed, gets a separate safety check on its combined text.
-3. The model returns five integers from 0 to 4 per entry. [Python](../src/iitkqc/models.py) multiplies each by its percentage weight, adds the results and divides by four. For example, `[4, 3, 4, 3, 4]` earns `91.25/100`. Higher sendability breaks ties, then input order. All-zero entries cannot fill a spare slot. The runner logs the winning ratings without including submission text in the score log.
-4. Missing, duplicate or invalid ratings and ambiguous approvals stop publication and leave the batch pending. If all selected posts fail, the batch stays pending. After a completed selection with no winners, regular rows get `Status = 0` so the same five cannot block newer submissions.
+1. The safety prompt considers the original text, including identifying clues, before a submission can compete. Approved `Post = 1` rows get priority in sheet order and receive a fresh safety check on every attempt. Rejected priority rows stay pending. The runner skips repeated text within a run after normalizing case and whitespace.
+2. If slots remain, the runner considers up to five of the oldest open regular entries. The 60-character minimum still applies. Review holds with valid cached approvals do not occupy this window. The private `QC Queue` tab retains good runners-up across runs, including when newer rows have already been published.
+3. An unchanged regular entry can reuse its approved moderation metadata and ratings. The cache is bound to exact text, timestamp, source row, priority flag, model, prompts, approval schema and NVIDIA credential. An edit or invalid token requires a fresh safety check and score. One ranking call receives only newly approved text and temporary IDs. A public rejection Story, if proposed, gets a separate safety check on its combined text.
+4. The model returns five integers from 0 to 4 per entry. [Python](../src/iitkqc/models.py) multiplies each by its percentage weight, adds the results and divides by four. For example, `[4, 3, 4, 3, 4]` earns `91.25/100`. The raw score determines eligibility before any age bonus. The runner logs winning ratings without including submission text in the score log.
+5. Missing, duplicate or invalid ratings and ambiguous approvals stop publication and leave the batch pending. Eligible entries that lose a close selection remain ready. Unsafe, duplicate, short or below-threshold regular entries become skipped after processing completes. A failed publication consumes one attempt and keeps its record for retry or review.
+
+| Raw score | Regular selection |
+| --- | --- |
+| 85–100 | Exceptional and eligible |
+| 75 to below 85 | Strong and eligible |
+| 65 to below 75 | Eligible |
+| 50 to below 65 | Hold for editorial review |
+| Below 50 | Skip |
+
+These thresholds are initial editorial choices. They have not been calibrated against QC's live reach. Safety remains mandatory at every quality level. An explicit manual priority flag can bypass the automatic quality threshold after fresh safety approval.
+
+| Distinct regular entries in the selected window | Maximum regular attempts |
+| --- | --- |
+| 0 | 0 |
+| 1 or 2 | 1 |
+| 3 | 1, or 2 when both selected posts score at least 85 |
+| 4 or 5 | 2 |
+
+Duplicates and entries shorter than 60 characters do not increase the batch size. Rejected entries may reduce the number actually eligible. Manual attempts and `MAX_CONFESSION_PER_RUN` share the same overall limit of two. Three eligible entries can therefore take multiple posting opportunities even when all would make acceptable posts.
+
+## Waiting-time priority
+
+Only entries scoring at least 65 receive an age bonus. Their raw score remains unchanged for reporting.
+
+| Time since submission | Priority bonus |
+| --- | --- |
+| Under 6 hours | 0 |
+| 6 to under 12 hours | 3 |
+| 12 to under 24 hours | 6 |
+| 24 hours or more | 10 |
+
+The selector orders entries by score plus bonus, then raw quality, sendability and age. It reads native Sheets timestamps when available and uses the workbook timezone and locale for text dates. Missing, unreadable or future timestamps receive no bonus. The oldest-five window limits review cost and gives older submissions access to selection, but it can delay a newer exceptional entry when there is a backlog.
+
+Regular media that cannot be rendered completely goes to review immediately. Three failed attempts with a known outcome also trigger review. Valid cached holds stay out of automatic selection until an editor reopens them or the source or review rules change. An uncertain publication blocks subsequent runs until an operator reconciles Instagram and the counter. See the [recovery guide](operations.md#recover-a-failed-run).
 
 ## Feed variety
 
-Before each regular attempt the [local selector](../src/iitkqc/editorial/diversity.py) starts with the best remaining positive score. Exact ties and strong alternatives (at least 75 and at most five points behind) may change order. A different topic from the last feed success comes first within that group. The preceding two topics have smaller penalties. Morning humour, lunch discussions and evening stories get a slight preference based on the actual IST time. The three scheduled opportunities stay the same.
+Before each regular attempt the [local selector](../src/iitkqc/editorial/diversity.py) starts with the highest remaining quality-plus-age priority. If that leader's raw score is below 75, only exact priority ties compete for variety. Otherwise, alternatives must have a raw score of at least 75 and be within five priority points of the leader. A different topic from the last feed success comes first within that group. The preceding two topics have smaller penalties. Morning humour, lunch discussions and evening stories get a slight preference based on the actual IST time. These preferences do not change raw scores or the quality threshold.
 
-Only successful automation posts, including priority picks, enter the three-topic history. The runner creates a separate `QC feed history` worksheet automatically. If that tab is unavailable, empty or unfamiliar, it tries the optional Mem0 topic backup, then relies on current-run successes. The main form and token still come from Sheets. A failed publication still uses one attempt. A blank row behind a processed row may require a manual priority flag to be picked up again. Verify that the post is absent before retrying.
+Only successful automation posts, including priority picks, enter the three-topic history. The runner creates a separate `QC feed history` worksheet automatically. If that tab is unavailable, empty or unfamiliar, it tries the optional Mem0 topic backup, then relies on current-run successes. The main form, publication queue and Instagram token still come from Sheets. Mem0 has no role in approvals or retry state.
 
-The [decision log](decisions.md) records exact rules, sources and checks. Set `ENABLE_FEED_DIVERSITY=false` locally or the corresponding Actions repository variable to restore base ranking.
+The [decision log](decisions.md) records exact rules, sources and checks. Set `ENABLE_FEED_DIVERSITY=false` locally or the corresponding Actions repository variable to use quality and age priority without topic or time preferences. The GitHub schedule still requests 09:37, 13:07 and 18:07 IST, and starts can be delayed. An external scheduler remains a separate phase.
 
 ## Optional captions
 
@@ -51,7 +86,7 @@ The optional timing hint is part of the existing safety response. A story with t
 }
 ```
 
-Sentence 1 appears first, sentence 2 joins it, and the ending from sentence 3 onward appears last. [Timing](../src/iitkqc/media/timing.py) can extend the suggested duration for readability. Only the source text is drawn. A missing hint leaves the confession on one card. Multi-card confessions always use a complete carousel. Anything requiring more than 20 cards stays pending for review.
+Sentence 1 appears first, sentence 2 joins it, and the ending from sentence 3 onward appears last. [Timing](../src/iitkqc/media/timing.py) can extend the suggested duration for readability. Only the source text is drawn. A missing hint leaves the confession on one card. Multi-card confessions always use a complete carousel. A regular submission requiring more than 20 cards enters queue review while its form status stays blank. The ending is never truncated to meet the limit.
 
 ## Checking quality
 

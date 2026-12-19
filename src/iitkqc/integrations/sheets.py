@@ -4,14 +4,17 @@ import os
 import re
 import secrets
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from functools import cached_property
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import gspread
 from gspread.utils import ValueRenderOption, rowcol_to_a1
 
-from iitkqc.editorial.diversity import HISTORY_SIZE
+from iitkqc.editorial.diversity import HISTORY_SIZE, IST
 from iitkqc.editorial.topics import IITK_CONTENT_CATEGORIES
+from iitkqc.integrations.queue_tab import QueueEntry, QueueTab
 from iitkqc.models import Confession
 
 HISTORY_TAB = "QC feed history"
@@ -43,6 +46,48 @@ def _value(row: list[str], column: int | None) -> str:
 
 def _update(row: int, column: int, value: int | str) -> dict:
     return {"range": rowcol_to_a1(row, column), "values": [[value]]}
+
+
+def _cell(sheet_id: int, row: int, column: int, value: int | str) -> dict:
+    kind = "numberValue" if isinstance(value, int) else "stringValue"
+    return {
+        "updateCells": {
+            "start": {"sheetId": sheet_id, "rowIndex": row - 1, "columnIndex": column - 1},
+            "rows": [{"values": [{"userEnteredValue": {kind: value}}]}],
+            "fields": "userEnteredValue",
+        }
+    }
+
+
+def submission_time(raw: object, zone: str, locale: str) -> str:
+    """Prefer the native Sheets serial date. Text dates use the workbook locale."""
+    try:
+        tz = ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, TypeError, ValueError):
+        tz = IST
+    if type(raw) in (int, float):
+        try:
+            moment = datetime(1899, 12, 30) + timedelta(days=raw)
+        except (OverflowError, ValueError):
+            return ""
+    elif isinstance(raw, str):
+        try:
+            moment = datetime.fromisoformat(raw)
+        except ValueError:
+            date = "%m/%d/%Y" if locale == "en_US" else "%d/%m/%Y"
+            for suffix in (" %H:%M:%S", " %H:%M", " %I:%M:%S %p", " %I:%M %p"):
+                try:
+                    moment = datetime.strptime(raw.strip(), date + suffix)
+                    break
+                except ValueError:
+                    continue
+            else:
+                return ""
+    else:
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=tz)
+    return moment.astimezone(IST).isoformat(timespec="seconds")
 
 
 @dataclass(frozen=True)
@@ -86,6 +131,9 @@ class SheetLayout:
 class SubmissionSheet:
     def __init__(self, sheet_url: str, credentials_path: str | None = None):
         self.sheet_url = sheet_url
+        self.queue_entries: dict[int, QueueEntry] = {}
+        self._sources: dict[int, Confession] = {}
+        self._queue: QueueTab
         self._history_book = None
         self._history_id = None
         with _sheet_operation("authenticate"):
@@ -110,26 +158,88 @@ class SubmissionSheet:
         return header, SheetLayout.from_header(header)
 
     def pending_submissions(self) -> list[Confession]:
-        """Return all pending manual picks in sheet order, then the pending tail newest first."""
+        """Freeze the legacy pending boundary once, then scan across processed gaps."""
         with _sheet_operation("read submissions"):
             rows = self._form.get_all_values()
             if len(rows) < 2:
                 return []
-
             layout = SheetLayout.from_header(rows[0])
-            manual = []
-            regular = []
+            first = max(
+                (n + 1 for n, row in enumerate(rows[1:], 2) if _value(row, layout.status).strip()),
+                default=2,
+            )
+            self._queue = QueueTab.load(self._book, self._form.id, first)
+            for number, entry in self._queue.entries.items():
+                if entry.state not in {"publishing", "uncertain"}:
+                    continue
+                row = rows[number - 1] if number <= len(rows) else []
+                if _value(row, layout.status).strip() not in {"0", "1"}:
+                    print(
+                        f"Check Instagram and reconcile row {number} and the counter before retrying."
+                    )
+                    raise ValueError("Unresolved publication may have used the next post number")
+            self.queue_entries = {}
+            dates = self._form.col_values(1, value_render_option=ValueRenderOption.unformatted)
+            manual, regular = [], []
             for number, row in enumerate(rows[1:], 2):
-                if _value(row, layout.status).strip():
-                    regular.clear()
+                if _value(row, layout.status).strip() or not _value(row, 2).strip():
                     continue
                 priority = _value(row, layout.manual).strip() == "1"
-                post = Confession(_value(row, 1), number, _value(row, 2), force_post=priority)
-                if priority:
-                    manual.append(post)
-                else:
-                    regular.append(post)
+                if not priority and number < self._queue.first_row:
+                    continue
+                old = self._queue.entries.get(number)
+                if old and old.state in {"publishing", "uncertain", "published", "skipped"}:
+                    continue
+                stamp = _value(row, 1)
+                raw = dates[number - 1] if number <= len(dates) else stamp
+                submitted = submission_time(raw, self._book.timezone, self._book.locale)
+                self.queue_entries[number] = (
+                    replace(old, submitted_at=submitted) if old else QueueEntry(number, submitted)
+                )
+                post = Confession(stamp, number, _value(row, 2), force_post=priority)
+                (manual if priority else regular).append(post)
+            self._sources = {post.row_num: post for post in manual + regular}
             return manual + regular[::-1]
+
+    def save_queue(self) -> None:
+        """Persist evaluated metadata and the active boundary before public side effects."""
+        with _sheet_operation("save the queue"):
+            changed = [
+                replace(entry)
+                for row, entry in self.queue_entries.items()
+                if entry != self._queue.entries.get(row)
+            ]
+            self._queue.save(changed)
+
+    def _check_rows(self, numbers: list[int], layout: SheetLayout) -> None:
+        ranges = self._form.batch_get([f"{n}:{n}" for n in numbers])
+        for number, values in zip(numbers, ranges, strict=True):
+            source = self._sources[number]
+            row = values[0] if values else []
+            if (
+                _value(row, 1) != source.timestamp
+                or _value(row, 2) != source.text
+                or _value(row, layout.status).strip()
+                or (_value(row, layout.manual).strip() == "1") != source.force_post
+            ):
+                raise ValueError("Submission changed during processing")
+
+    def begin_attempt(self, post: Confession) -> None:
+        with _sheet_operation("reserve a publication"):
+            _, layout = self._header()
+            self._check_rows([post.row_num], layout)
+            entry = self.queue_entries[post.row_num]
+            updated = replace(entry, state="publishing", attempts=entry.attempts + 1)
+            self._queue.save([updated])
+            self.queue_entries[post.row_num] = updated
+
+    def record_failure(self, post: Confession, *, uncertain: bool, review: bool = False) -> None:
+        with _sheet_operation("record a failed attempt"):
+            entry = self.queue_entries[post.row_num]
+            state = "uncertain" if uncertain else "review" if review else "retry"
+            updated = replace(entry, state=state)
+            self._queue.save([updated])
+            self.queue_entries[post.row_num] = updated
 
     def get_count(self) -> int:
         with _sheet_operation("read the post count"):
@@ -140,18 +250,24 @@ class SubmissionSheet:
             return count
 
     def record_post(self, confession: Confession) -> None:
-        """Commit the published number, status and any priority reset in one request."""
-        if confession.row_num < 2 or confession.count is None or confession.count < 1:
+        """Confirm the counter, form status, priority and queue entry together."""
+        number = confession.row_num
+        if number < 2 or confession.count is None or confession.count < 1:
             raise ValueError("Expected a submission row and a positive post number")
         with _sheet_operation("record a published post"):
-            _, layout = self._header()
+            header, layout = self._header()
+            self._check_rows([number], layout)
+            if int(_value(header, layout.count).strip() or "0") + 1 != confession.count:
+                raise ValueError("Counter changed during publication")
             updates = [
-                _update(1, layout.count, confession.count),
-                _update(confession.row_num, layout.status, 1),
+                _cell(self._form.id, 1, layout.count, confession.count),
+                _cell(self._form.id, number, layout.status, 1),
             ]
             if confession.force_post and layout.manual is not None:
-                updates.append(_update(confession.row_num, layout.manual, ""))
-            self._form.batch_update(updates)
+                updates.append(_cell(self._form.id, number, layout.manual, ""))
+            done = replace(self.queue_entries[number], state="published", token="")
+            self._queue.save([done], extra_requests=updates)
+            self.queue_entries[number] = done
 
     def mark_skipped(self, row_numbers: list[int]) -> None:
         if not row_numbers:
@@ -160,7 +276,13 @@ class SubmissionSheet:
             raise ValueError("Expected submission rows")
         with _sheet_operation("record skipped submissions"):
             _, layout = self._header()
-            self._form.batch_update([_update(row, layout.status, 0) for row in row_numbers])
+            self._check_rows(row_numbers, layout)
+            updates = [_cell(self._form.id, row, layout.status, 0) for row in row_numbers]
+            skipped = [
+                replace(self.queue_entries[row], state="skipped", token="") for row in row_numbers
+            ]
+            self._queue.save(skipped, extra_requests=updates)
+            self.queue_entries.update((item.row_num, item) for item in skipped)
 
     def get_instagram_access_token(self) -> str:
         with _sheet_operation("read the Instagram token"):

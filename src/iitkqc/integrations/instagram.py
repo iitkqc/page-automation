@@ -15,6 +15,7 @@ from iitkqc.media.renderer import (
     MAX_CAROUSEL_ITEMS,
     MAX_SUMMARY_STORY_CHARS,
     ConfessionImageGenerator,
+    MediaReviewRequired,
 )
 from iitkqc.media.timing import MAX_REEL_CHARS, reel_beats
 from iitkqc.models import Confession
@@ -43,6 +44,7 @@ class InstagramPoster:
         self.access_token = ""
         self.confession_story_shares_posted = 0
         self.uploads = CloudinaryUploads()
+        self.publication_uncertain = False
 
     @staticmethod
     def should_retry_publish(response: requests.Response | None) -> bool:
@@ -70,6 +72,9 @@ class InstagramPoster:
         for delay in [0, *(retry_delays or [])]:
             if delay:
                 time.sleep(delay)
+            publishing = endpoint.endswith("/media_publish")
+            if publishing:
+                self.publication_uncertain = True
             try:
                 response = requests.post(
                     f"{INSTAGRAM_API_BASE}/{endpoint}",
@@ -78,10 +83,15 @@ class InstagramPoster:
                     **payload,
                 )
                 response.raise_for_status()
-                return _string(_body(response), "id")
+                result = _string(_body(response), "id")
+                if publishing and result:
+                    self.publication_uncertain = False
+                return result
             except (requests.RequestException, ValueError) as exc:
                 response = getattr(exc, "response", None)
                 status = getattr(response, "status_code", "n/a")
+                if publishing and isinstance(status, int) and 400 <= status < 500 and status != 408:
+                    self.publication_uncertain = False
                 print(f"Instagram request failed (HTTP {status}).")
                 if not retry_delays or not self.should_retry_publish(response):
                     break
@@ -242,12 +252,13 @@ class InstagramPoster:
         if confession.moderation_passed is not True:
             print("Skipping post without moderation approval.")
             return False
+        self.publication_uncertain = False
         with TemporaryDirectory(prefix="qc-feed-", ignore_cleanup_errors=True) as folder:
             generator = ConfessionImageGenerator(confession, output_dir=folder)
             slides = generator.split_text_into_slides()
             if not slides or len(slides) > MAX_CAROUSEL_ITEMS:
                 print(f"Needs {len(slides)} cards. Holding the entire confession for review.")
-                return False
+                raise MediaReviewRequired("Confession exceeds the carousel limit")
 
             if len(slides) > 1:
                 paths = generator.generate_confession_images(slides)
@@ -274,4 +285,5 @@ class InstagramPoster:
                 return False
             if len(beats) == 1 and len(confession.text) <= MAX_REEL_CHARS:
                 self.share_confession_to_story(confession, generator)
+            self.publication_uncertain = False
             return True

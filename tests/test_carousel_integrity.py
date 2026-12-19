@@ -11,7 +11,7 @@ import requests
 from PIL import Image
 
 from iitkqc.integrations.instagram import InstagramPoster
-from iitkqc.media.renderer import ConfessionImageGenerator
+from iitkqc.media.renderer import ConfessionImageGenerator, MediaReviewRequired
 from iitkqc.media.timing import reel_beats
 from iitkqc.models import Confession
 
@@ -58,7 +58,8 @@ class PublicationTests(unittest.TestCase):
     def test_over_twenty_holds_everything_before_upload(self):
         self.post.text = LONG * 2
         self.poster.uploads.carousel = Mock()
-        self.assertFalse(self.poster.publish_confession(self.post))
+        with self.assertRaises(MediaReviewRequired):
+            self.poster.publish_confession(self.post)
         self.poster.uploads.carousel.assert_not_called()
         self.request.assert_not_called()
         self.assertIn("Holding", self.output.getvalue())
@@ -70,6 +71,16 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(self.poster.create_instagram_carousel(ids), "parent")
         self.assertEqual(self.request.call_count, 21)
         self.assertEqual(self.request.call_args.kwargs["data"]["children"], ",".join(ids))
+
+    def test_unrenderable_grapheme_goes_to_review_before_upload(self):
+        self.poster.uploads.carousel = Mock()
+        with (
+            patch("iitkqc.media.renderer.paginate", side_effect=ValueError),
+            self.assertRaises(MediaReviewRequired),
+        ):
+            self.poster.publish_confession(self.post)
+        self.poster.uploads.carousel.assert_not_called()
+        self.request.assert_not_called()
 
     def test_missing_upload_never_becomes_a_partial_carousel(self):
         self.poster.uploads.carousel = Mock(return_value=["first", "second"])

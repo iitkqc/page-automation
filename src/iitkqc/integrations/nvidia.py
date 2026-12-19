@@ -3,6 +3,7 @@ import os
 
 from openai import OpenAI, OpenAIError
 
+from iitkqc.editorial.cache import ReviewCache
 from iitkqc.editorial.captions import clean_caption
 from iitkqc.editorial.diversity import RankedPost
 from iitkqc.editorial.prompts import MODERATION_PROMPT, SCORING_PROMPT
@@ -38,6 +39,7 @@ class NvidiaReviewer:
             raise ValueError("NVIDIA_API_KEY environment variable not set.")
         self.client = OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key)
         self.model = os.getenv("MODEL_NAME") or DEFAULT_MODEL
+        self.cache = ReviewCache(api_key, self.model)
 
     def _request_json[T: ModelResponse](self, prompt: str, data: dict, schema: type[T]) -> T:
         options = {}

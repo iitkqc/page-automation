@@ -8,11 +8,14 @@ import shutil
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
+import gspread
+from gspread.utils import rowcol_to_a1
 from PIL import Image
 
 from iitkqc.cli import REQUIRED, main
+from iitkqc.integrations.queue_tab import QUEUE_TAB
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "Requires FFmpeg")
@@ -29,19 +32,50 @@ class OfflineBatchTests(unittest.TestCase):
         self.enterContext(patch("iitkqc.cli.datetime")).now.return_value.day = 17
         self.enterContext(patch("iitkqc.integrations.instagram.time.sleep"))
         auth = self.enterContext(patch("gspread.service_account_from_dict"))
-        sheet = auth.return_value.open_by_url.return_value.get_worksheet.return_value
+        book = auth.return_value.open_by_url.return_value
+        book.timezone = "Asia/Kolkata"
+        book.locale = "en_IN"
+        book.worksheet.side_effect = gspread.WorksheetNotFound
+        sheet = book.get_worksheet.return_value
+        sheet.id = 0
         header = ["Timestamp", "Confession", "Status", "Post", "12", "sheet-token"]
         sheet.row_values.return_value = header
-        sheet.get_all_values.return_value = [
+        rows = [
             header,
             ["day 1", "I found the pen. It was in my own bag!", "", "1"],
             ["day 2", "We tried another path across campus. " * 11, "", "1"],
         ]
+        sheet.get_all_values.return_value = rows
+        sheet.col_values.return_value = ["Timestamp", 46374.5, 46375.5]
+        sheet.batch_get.side_effect = lambda ranges: [
+            [rows[int(spec.split(":")[0]) - 1]] for spec in ranges
+        ]
+        form_writes = []
+        queue_states = []
 
-        def apply_update(updates):
-            header[4] = str(updates[0]["values"][0][0])
+        def apply_update(body):
+            edits = {}
+            for request in body["requests"]:
+                if "addSheet" in request:
+                    self.assertEqual(request["addSheet"]["properties"]["title"], QUEUE_TAB)
+                    continue
+                update = request["updateCells"]
+                start = update["start"]
+                for index, row in enumerate(update["rows"], start["rowIndex"]):
+                    cells = row["values"]
+                    if start["sheetId"] == sheet.id:
+                        column = start["columnIndex"]
+                        value = next(iter(cells[0]["userEnteredValue"].values()))
+                        edits[rowcol_to_a1(index + 1, column + 1)] = value
+                        rows[index][column] = str(value)
+                    elif index >= 2:
+                        number = cells[0]["userEnteredValue"]["numberValue"]
+                        state = cells[2]["userEnteredValue"]["stringValue"]
+                        queue_states.append((number, state))
+            if edits:
+                form_writes.append(edits)
 
-        sheet.batch_update.side_effect = apply_update
+        book.batch_update.side_effect = apply_update
         client = self.enterContext(patch("iitkqc.integrations.nvidia.OpenAI"))
         review = client.return_value.chat.completions.create
         choice = review.return_value.choices[0]
@@ -94,15 +128,26 @@ class OfflineBatchTests(unittest.TestCase):
         self.assertEqual(calls[5].kwargs["data"]["creation_id"], "carousel")
         for request in calls:
             self.assertEqual(request.kwargs["headers"]["Authorization"], "Bearer sheet-token")
-        self.assertEqual(sheet.batch_update.call_count, 2)
-        for index, update in enumerate(sheet.batch_update.call_args_list, start=2):
-            self.assertEqual(
-                update.args[0],
-                [
-                    {"range": "E1", "values": [[index + 11]]},
-                    {"range": f"C{index}", "values": [[1]]},
-                    {"range": f"D{index}", "values": [[""]]},
-                ],
-            )
+        sheet.batch_update.assert_not_called()
+        book.worksheet.assert_called_once_with(QUEUE_TAB)
+        self.assertEqual(
+            sheet.batch_get.call_args_list,
+            [call(["2:2"]), call(["2:2"]), call(["3:3"]), call(["3:3"])],
+        )
+        self.assertEqual(
+            queue_states,
+            [
+                (2, "ready"),
+                (3, "ready"),
+                (2, "publishing"),
+                (2, "published"),
+                (3, "publishing"),
+                (3, "published"),
+            ],
+        )
+        self.assertEqual(
+            form_writes,
+            [{"E1": 13, "C2": 1, "D2": ""}, {"E1": 14, "C3": 1, "D3": ""}],
+        )
         cleanup.assert_called_once()
         self.assertEqual(cleanup.call_args.args[0], ["file-1", "file-2", "file-3"])

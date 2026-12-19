@@ -81,24 +81,47 @@ class PublishingTests(unittest.TestCase):
             response({"id": "published"}),
         ]
         self.assertEqual(self.poster.publish_instagram_post("item", [5, 10]), "published")
+        self.assertFalse(self.poster.publication_uncertain)
         self.assertEqual(self.sleep.call_args_list, [call(5), call(10)])
 
         self.post.side_effect = None
         self.post.return_value = response({"error": {"message": "Not ready for publishing"}}, 400)
         self.assertFalse(self.poster.publish_instagram_post("item", [15]))
+        self.assertFalse(self.poster.publication_uncertain)
         self.assertEqual(self.post.call_count, 5)
 
-    def test_no_publish_retry_on_timeout_or_unrecognized_response(self):
+    def test_unconfirmed_publish_responses_require_reconciliation_without_retry(self):
+        invalid_json = response(None)
+        invalid_json.json.side_effect = ValueError(PRIVATE)
         for failure in (
             requests.Timeout(PRIVATE),
-            response({"error": {"code": 190}}, 401),
-            response({"error": None}, 400),
+            requests.ConnectionError(PRIVATE),
+            response({}, 408),
+            response({}, 500),
+            response({}, 503),
+            invalid_json,
             response([]),
+            response({}),
             response({"id": " "}),
         ):
             with self.subTest(failure=failure):
+                self.poster.publication_uncertain = False
+                self.post.reset_mock()
                 self.post.side_effect = [failure]
                 self.assertFalse(self.poster.publish_instagram_post("item", [5, 10]))
+                self.assertTrue(self.poster.publication_uncertain)
+                self.post.assert_called_once()
+                self.sleep.assert_not_called()
+
+    def test_explicit_publish_rejections_are_confirmed_failures_without_retry(self):
+        for status in (400, 401, 403, 404, 429):
+            with self.subTest(status=status):
+                self.poster.publication_uncertain = True
+                self.post.reset_mock()
+                self.post.return_value = response({"error": {"code": 190}}, status)
+                self.assertFalse(self.poster.publish_instagram_post("item", [5, 10]))
+                self.assertFalse(self.poster.publication_uncertain)
+                self.post.assert_called_once()
                 self.sleep.assert_not_called()
 
     def test_audio_selection_uses_first_five_available_tracks_and_falls_back(self):
@@ -165,5 +188,43 @@ class PublishingTests(unittest.TestCase):
             renderer.create_story_image.side_effect = RuntimeError(PRIVATE)
             self.assertTrue(self.poster.publish_confession(post))
             renderer.create_story_image.assert_called_once()
+        self.assertFalse(self.poster.publication_uncertain)
         self.assertEqual(self.poster.confession_story_shares_posted, 0)
         self.sleep.assert_called_once_with(30)
+
+    def test_story_publish_timeout_keeps_the_feed_publication_confirmed(self):
+        post = Confession(PRIVATE, 1, PRIVATE, moderation_passed=True, story_share_candidate=True)
+        self.upload.side_effect = [
+            {"asset_id": "clip", "secure_url": PRIVATE},
+            {"asset_id": "story", "secure_url": PRIVATE},
+        ]
+        self.post.side_effect = [
+            response({"id": "feed-container"}),
+            response({"id": "published-feed"}),
+            response({"id": "story-container"}),
+            requests.Timeout(PRIVATE),
+        ]
+        with (
+            patch("iitkqc.integrations.instagram.ConfessionImageGenerator") as generator,
+            patch("iitkqc.integrations.instagram.create_reel"),
+        ):
+            renderer = generator.return_value
+            renderer.split_text_into_slides.return_value = [post.text]
+
+            def story_path(*args, **kwargs):
+                return str(Path(generator.call_args.kwargs["output_dir"]) / "story.jpg")
+
+            renderer.create_story_image.side_effect = story_path
+            self.assertTrue(self.poster.publish_confession(post))
+        self.assertFalse(self.poster.publication_uncertain)
+        self.assertEqual(self.poster.confession_story_shares_posted, 0)
+        self.assertEqual(self.post.call_count, 4)
+        self.assertEqual(
+            [
+                attempt.kwargs["data"]["creation_id"]
+                for attempt in self.post.call_args_list
+                if attempt.args[0].endswith("/media_publish")
+            ],
+            ["feed-container", "story-container"],
+        )
+        self.assertEqual(self.sleep.call_args_list, [call(30), call(10)])
