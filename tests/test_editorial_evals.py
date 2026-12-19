@@ -25,7 +25,7 @@ from evals.editorial_eval import (
 )
 from openai import APIStatusError, APITimeoutError, RateLimitError
 
-from iitkqc.models import ConfessionScore, ModerationResponse
+from iitkqc.models import ConfessionScore, ConfessionSelectionResponse, ModerationResponse
 
 
 def review(safe=True, **changes):
@@ -452,6 +452,23 @@ class EditorialRequestTests(unittest.TestCase):
 
 
 class EditorialEvaluationTests(unittest.TestCase):
+    def test_wrapped_validation_reports_types_without_private_input(self):
+        def invalid_review(text):
+            try:
+                ConfessionSelectionResponse.model_validate({"private-field": text})
+            except Exception:
+                raise RuntimeError("private diagnostic") from None
+
+        reviewer = Mock()
+        reviewer.review.side_effect = invalid_review
+        report = evaluate([Case(1, "private submission")], reviewer, Options(passes=1))
+        call = report["calls"][0]
+        self.assertEqual(call["cause_type"], "ValidationError")
+        self.assertIn("extra_forbidden", call["schema_error_types"])
+        serialized = json.dumps(report)
+        for private in ("private-field", "private submission", "private diagnostic"):
+            self.assertNotIn(private, serialized)
+
     def test_rejected_text_never_reaches_scoring_and_scores_map_by_batch_id(self):
         cases = [Case(1, "first"), Case(2, "unsafe"), Case(3, "third")]
         reviewer = Mock()

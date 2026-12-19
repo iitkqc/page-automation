@@ -14,6 +14,19 @@ IDENTIFIERS = (
     ),
 )
 LINK = re.compile(r"https?://\S+|\bwww\.\S+", re.I)
+IDENTITY_REQUESTS = (
+    re.compile(
+        r"\b(?:anyone|someone|somebody|anybody|any1|please|pls|plz)\b[^.!?\n]{0,100}"
+        r"\b(?:tell|know|knows|share|reveal|find)\b[^.!?\n]{0,60}"
+        r"\b(?:his|her|their|your)\s+(?:full\s+)?name\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:koi|please|pls|plz)\b[^.!?\n]{0,80}\b(?:uska|uski|unka)\s+naam\b"
+        r"[^.!?\n]{0,30}\b(?:bata\w*|bta\w*)\b",
+        re.I,
+    ),
+)
 SIGN_IN_REQUEST = re.compile(
     r"\b(?:just\s+(?:sign\s*(?:in|up)|log\s*in)|"
     r"(?:sign\s*(?:in|up)|log\s*in|register)\s+(?:with|using)\s+your|"
@@ -25,6 +38,8 @@ SIGN_IN_REQUEST = re.compile(
 def safety_issue(text: str) -> str:
     if any(pattern.search(text) for pattern in IDENTIFIERS):
         return "identifying_details"
+    if any(pattern.search(text) for pattern in IDENTITY_REQUESTS):
+        return "identity_seeking"
     if LINK.search(text) and SIGN_IN_REQUEST.search(text):
         return "external_sign_in"
     return ""

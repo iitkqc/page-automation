@@ -69,6 +69,18 @@ class DuplicateProtectionTests(unittest.TestCase):
             "I like a friend and have finally decided to tell them privately.",
             "I could not log in to https://example.invalid before the deadline.",
             "Our study group met near the library after dinner.",
+            "Can someone tell me the name of the book we used last semester?",
+            "My friend asked my name when we first met at the library.",
         ):
             with self.subTest(text=text):
                 self.assertEqual(safety_issue(text), "")
+
+    def test_public_requests_for_a_persons_name_are_excluded(self):
+        for text in (
+            "I saw a student at the lab. Can someone tell me her name?",
+            "There are only six people in that section, so somebody can tell me your name.",
+            "Please share his full name so I can find him.",
+            "Koi uska naam bata do, I saw him near the library.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(safety_issue(text), "identity_seeking")

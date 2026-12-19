@@ -44,6 +44,8 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from iitkqc.editorial.diversity import EXCEPTIONAL_SCORE, QUALITY_FLOOR, REVIEW_FLOOR
 from iitkqc.editorial.topics import IITK_CONTENT_CATEGORIES
 from iitkqc.models import Confession, ConfessionSelectionResponse
@@ -564,6 +566,14 @@ def evaluate(cases: list[Case], reviewer: Any, options: Options) -> dict:
             value = None
             failures += 1
             call.update(status="error", error_type=type(exc).__name__)
+            cause = exc.__cause__ or exc.__context__
+            if cause is not None:
+                call["cause_type"] = type(cause).__name__
+            validation = exc if isinstance(exc, ValidationError) else cause
+            if isinstance(validation, ValidationError):
+                call["schema_error_types"] = sorted(
+                    {error["type"] for error in validation.errors(include_input=False)}
+                )
             if ledger and ledger.exhausted:
                 stop_reason = "api_request_budget_exhausted"
             elif failures >= options.max_failures:
