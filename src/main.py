@@ -169,6 +169,7 @@ class ConfessionAutomation:
         approved = []
         for confession in new_confessions:
             confession.moderation_passed = False
+            confession.presentation = None
             key = " ".join(confession.text.casefold().split())
             if not key or key in seen_text:
                 continue
@@ -188,6 +189,7 @@ class ConfessionAutomation:
             confession.sentiment = result.sentiment
             confession.category = result.category
             confession.angle = (result.angle or "other").strip().casefold()
+            confession.presentation = result.presentation
             confession.caption = result.caption or ""
             confession.story_share_candidate = result.story_share_candidate
             confession.rejection_reason = ""
@@ -242,7 +244,7 @@ class ConfessionAutomation:
 
         # These notes came from rejected submissions. Check the exact combined
         # text separately before it can be displayed in a public Story.
-        review = self.gemini_processor.moderate_and_shortlist_confession(story_text)
+        review = self.gemini_processor.moderate_and_shortlist_confession(story_text, allow_reel=False)
         if review.is_safe is not True:
             print("Skipping rejection summary because it did not pass moderation.")
             return False

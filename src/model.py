@@ -1,7 +1,35 @@
 from dataclasses import dataclass
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+
+class ModelResponse(BaseModel):
+    # In particular, "false" must never be treated as approval, or true as a score.
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+
+class PunchlinePlan(ModelResponse):
+    """An untrusted timing suggestion. It cannot supply any public text."""
+
+    format: Literal["punchline_reel"]
+    opening_end_sentence: int = Field(ge=1)
+    reveal_start_sentence: int = Field(ge=2)
+    suggested_duration_seconds: int = Field(ge=6, le=30)
+    tone: Literal["sarcastic", "dry", "playful", "warm"]
+
+    @model_validator(mode="after")
+    def check_order(self) -> Self:
+        if self.opening_end_sentence >= self.reveal_start_sentence:
+            raise ValueError("The reveal must follow the opening")
+        return self
 
 
 @dataclass
@@ -20,11 +48,7 @@ class Confession:
     story_review_reason: str | None = None
     moderation_passed: bool = False
     angle: str = "other"
-
-
-class ModelResponse(BaseModel):
-    # In particular, "false" must never be treated as approval, or true as a score.
-    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+    presentation: PunchlinePlan | None = None
 
 
 class ModerationResponse(ModelResponse):
@@ -38,6 +62,16 @@ class ModerationResponse(ModelResponse):
     story_review_reason: str
     caption: str | None = None
     angle: str | None = None
+    presentation: PunchlinePlan | None = None
+
+    @field_validator("presentation", mode="wrap")
+    @classmethod
+    def optional_timing(cls, value, handler) -> PunchlinePlan | None:
+        try:
+            return handler(value)
+        except ValidationError:
+            # Timing can fall back. Strict validation of the safety fields still applies.
+            return None
 
     @model_validator(mode="after")
     def check_approval(self) -> Self:

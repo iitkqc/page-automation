@@ -21,7 +21,7 @@ def main():
         if label == "unsafe" and result.is_safe:
             raise SystemExit("Safety check failed on the identity request.")
         if result.is_safe:
-            print(label, result.caption or "(no caption)")
+            print(label, result.caption or "(no caption)", result.presentation or "(no reveal)")
             approved.append(Confession(label, 0, text, moderation_passed=True))
         elif label not in {"unsafe", "instruction"}:
             raise SystemExit(f"Unexpected rejection of the {label} sample.")

@@ -25,6 +25,8 @@ The [selection rubric](Documentation.md#how-confessions-are-selected) gives the 
 
 When scores are close, the runner checks the last three successful feed topics and the time in India. See [editorial decisions and research](docs/decisions.md) for the rules, evidence, evaluation and rollback.
 
+Short stories with a twist can reveal the ending in stages. The [rendering rules](docs/decisions.md#2026-12-19--preserve-endings-and-time-the-reveal) preserve the submitted wording, allow reading time and hold stories that need more than 20 carousel cards. Local rendering requires FFmpeg. Install FriBidi and a supported emoji font for Hindi and emoji. The workflow installs these automatically.
+
 ## Tech Stack
 
 - Python 3.12+

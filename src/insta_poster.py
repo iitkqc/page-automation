@@ -2,6 +2,8 @@ import json
 import os
 import random
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import List
 
 import cloudinary
@@ -11,9 +13,10 @@ import requests
 from cloudinary.exceptions import Error
 
 from captions import clean_caption
-from confession_image_generator import ConfessionImageGenerator
+from confession_image_generator import MAX_CAROUSEL_ITEMS, ConfessionImageGenerator
 from model import Confession
-from reel_generator import FfmpegReelGenerator
+from reel_generator import create_reel
+from reel_timing import MAX_REEL_CHARS, reel_beats
 
 # --- Configuration ---
 FB_GRAPH_API_BASE = "https://graph.instagram.com/v21.0"
@@ -97,9 +100,9 @@ class InstagramPoster:
                     resource_type="image"
                 )
                 public_urls.append(response['secure_url'])
-                print(f"Uploaded slide {i} to Cloudinary: {response['secure_url']}")
+                print(f"Uploaded slide {i} to Cloudinary.")
             except Exception as e:
-                print(f"Error uploading slide {i} to Cloudinary: {e}")
+                print(f"Slide {i} upload failed ({type(e).__name__}).")
                 return []
         
         return public_urls
@@ -114,10 +117,10 @@ class InstagramPoster:
                 overwrite=True,
                 resource_type="video"
             )
-            print(f"Uploaded reel to Cloudinary: {response['secure_url']}")
+            print("Uploaded Reel to Cloudinary.")
             return response['secure_url']
         except Exception as e:
-            print(f"Error uploading reel to Cloudinary: {e}")
+            print(f"Reel upload failed ({type(e).__name__}).")
             return ""
 
     def create_instagram_carousel(self, image_urls: list[str], caption: str | None = None) -> str:
@@ -127,8 +130,8 @@ class InstagramPoster:
             return ""
         
         # Carousel requires at least 2 images
-        if len(image_urls) < 2:
-            print("Carousel requires at least 2 images.")
+        if not 2 <= len(image_urls) <= MAX_CAROUSEL_ITEMS or not all(image_urls):
+            print("Missing or invalid carousel items.")
             return ""
         
         # Create carousel container
@@ -147,10 +150,13 @@ class InstagramPoster:
                 response = requests.post(url, headers=headers, data=params)
                 response.raise_for_status()
                 media_id = response.json().get('id')
+                if not isinstance(media_id, str) or not media_id.strip():
+                    print("Missing carousel item ID. Stopping before publication.")
+                    return ""
                 media_ids.append(media_id)
                 print("Created carousel item")
             except requests.exceptions.RequestException as e:
-                print(f"Error creating carousel item: {e}")
+                print(f"Carousel item failed ({type(e).__name__}).")
                 return ""
         
         # Create carousel container
@@ -190,9 +196,9 @@ class InstagramPoster:
             response.raise_for_status()
             tracks = [t for t in response.json().get("audio", []) if t.get("audio_id")]
         except (requests.exceptions.RequestException, ValueError) as e:
-            print(f"Could not fetch trending music, using default audio: {e}")
-            if getattr(e, "response", None) is not None:
-                print(f"Response: {e.response.text}")
+            # Request exceptions and response bodies may expose the token.
+            status = getattr(getattr(e, "response", None), "status_code", "n/a")
+            print(f"Could not fetch trending music, using default audio (HTTP {status}).")
             return ""
 
         pool = tracks[:TRENDING_MUSIC_POOL_SIZE]
@@ -302,9 +308,8 @@ class InstagramPoster:
                 return post_id or ""
             except requests.exceptions.RequestException as e:
                 response = getattr(e, "response", None)
-                print(f"Error publishing post: {e}")
-                if response is not None:
-                    print(f"Response: {response.text}")
+                status = getattr(response, "status_code", "n/a")
+                print(f"Publish failed (HTTP {status}).")
 
                 if attempt < len(retry_schedule) and self.should_retry_publish(response):
                     wait_seconds = retry_schedule[attempt]
@@ -332,7 +337,7 @@ class InstagramPoster:
         story_image_path = ""
 
         try:
-            story_image_path = generator.create_story_image(story_text)
+            story_image_path = generator.create_story_image(story_text, max_chars=MAX_REEL_CHARS)
             if not story_image_path:
                 print("Failed to generate story image.")
                 return
@@ -469,125 +474,49 @@ class InstagramPoster:
         if confession.moderation_passed is not True:
             print("Skipping post without moderation approval.")
             return False
-        print(f"Processing confession: {confession.timestamp}")
         try:
-            # Initialize image generator
-            generator = ConfessionImageGenerator(confession)
-
-            # Check if text will generate only one slide
-            slides = generator.split_text_into_slides()
-            is_single_slide = len(slides) == 1
-
-            if is_single_slide:
-                # Create reel for single slide
-                print("Single slide detected. Creating reel...")
-
-                # Generate reel image (9:16 with larger font)
-                color_scheme = {
-                    'bg': (0, 0, 0),
-                    'text': (255, 255, 255),
-                    'accent': (220, 220, 220),
-                }
-                reel_image_path = generator.create_reel_image(slides[0], color_scheme)
-
-                if not reel_image_path:
-                    print("Failed to generate reel image.")
+            # Keep every local card private to this attempt, including on failure.
+            with TemporaryDirectory(prefix="qc-feed-", ignore_cleanup_errors=True) as folder:
+                generator = ConfessionImageGenerator(confession, output_dir=folder)
+                slides = generator.split_text_into_slides()
+                if len(slides) > MAX_CAROUSEL_ITEMS:
+                    print(f"Needs {len(slides)} cards. Holding the entire confession for review.")
                     return False
 
-                # Generate reel video using FFmpeg
-                reel_output_path = os.path.join("generated_images", f"confession_{confession.row_num}_reel.mp4")
-                audio_path = "assets/audio1.mp3"
+                is_reel = len(slides) == 1
+                if is_reel:
+                    beats = reel_beats(confession.text, confession.presentation)
+                    directory = Path(folder)
+                    cards = generator.create_reel_cards(beats, directory)
+                    video = directory / "reel.mp4"
+                    create_reel(cards, beats, video)
+                    url = self.upload_video_to_cloudinary(str(video), confession.row_num)
+                    if not url:
+                        return False
+                    container = self.create_instagram_reel(
+                        url, confession.caption, audio_id=self.pick_trending_music()
+                    )
+                else:
+                    paths = generator.generate_confession_images(slides)
+                    if len(paths) != len(slides):
+                        return False
+                    urls = self.upload_images_to_cloudinary(paths, confession.row_num)
+                    if len(urls) != len(slides) or not all(urls):
+                        return False
+                    container = self.create_instagram_carousel(urls, confession.caption)
 
-                reel_gen = FfmpegReelGenerator(reel_image_path, reel_output_path, audio_path)
-                reel_video_path = reel_gen.create_reel()
-
-                if not reel_video_path:
-                    print("Failed to generate reel video.")
-                    # Clean up reel image
-                    try:
-                        os.remove(reel_image_path)
-                    except:
-                        pass
+                if not container:
                     return False
-
-                # Upload reel to Cloudinary
-                reel_url = self.upload_video_to_cloudinary(reel_video_path, confession.row_num)
-                if not reel_url:
-                    print("Failed to upload reel to Cloudinary")
-                    # Clean up local files
-                    try:
-                        os.remove(reel_image_path)
-                        os.remove(reel_video_path)
-                    except:
-                        pass
-                    return False
-
-                # Create Instagram reel post
-                trending_audio_id = self.pick_trending_music()
-                media_container_id = self.create_instagram_reel(
-                    reel_url, confession.caption, audio_id=trending_audio_id
+                time.sleep(30 if is_reel else 20)
+                post_id = self.publish_instagram_post(
+                    container, retry_delays=[15, 20, 30, 45] if is_reel else [10, 15, 20]
                 )
-
-                if media_container_id:
-                    print("Waiting for Instagram to process reel...")
-                    time.sleep(30)  # Reels may need more time to process
-
-                    post_id = self.publish_instagram_post(media_container_id, retry_delays=[15, 20, 30, 45])
-                    if post_id:
-                        self.share_confession_to_story(confession, generator, slides[0])
-                        print(f"Successfully posted reel for confession {confession.timestamp} to Instagram!")
-                        # Clean up local files
-                        try:
-                            os.remove(reel_image_path)
-                            os.remove(reel_video_path)
-                        except:
-                            pass
-                        return True
-
-                # Clean up on failure
-                try:
-                    os.remove(reel_image_path)
-                    os.remove(reel_video_path)
-                except:
-                    pass
-                return False
-            else:
-                # Multiple slides - create carousel
-                print("Multiple slides detected. Creating carousel...")
-
-                # Generate images (carousel)
-                image_paths = generator.generate_confession_images()
-
-                if not image_paths:
-                    print("Failed to generate images.")
+                if not post_id:
                     return False
-
-                # Upload to Cloudinary
-                public_urls = self.upload_images_to_cloudinary(image_paths, confession.row_num)
-                if not public_urls:
-                    print("Failed to upload images to Cloudinary")
-                    return False
-
-                # Create Instagram carousel
-                media_container_id = self.create_instagram_carousel(public_urls, confession.caption)
-
-                if media_container_id:
-                    print("Waiting for Instagram to process media...")
-                    time.sleep(20)  # Give Instagram time to process
-
-                    post_id = self.publish_instagram_post(media_container_id, retry_delays=[10, 15, 20])
-                    if post_id:
-                        self.share_confession_to_story(confession, generator, slides[0])
-                        print(f"Successfully posted confession {confession.timestamp} to Instagram!")
-                        # Clean up local images
-                        for image_path in image_paths:
-                            try:
-                                os.remove(image_path)
-                            except:
-                                pass
-                        return True
-
-                return False
+                # Never share an incomplete excerpt or give away a timed reveal.
+                if is_reel and len(beats) == 1 and len(confession.text) <= MAX_REEL_CHARS:
+                    self.share_confession_to_story(confession, generator, confession.text)
+                return True
         finally:
             confession.pinned_comments = None
 

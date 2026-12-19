@@ -1,6 +1,7 @@
 import hashlib
 import os
 import re
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -10,7 +11,15 @@ from content_taxonomy import (
     get_category_series_label,
     normalize_category,
 )
+from inline_emoji import draw_line, line_bbox
 from model import Confession
+from reel_timing import MAX_REEL_CHARS, Beat
+from text_layout import graphemes, paginate
+
+MAX_CAROUSEL_ITEMS = 20
+SLIDE_FONT_MIN = 34
+SLIDE_LINE_HEIGHT = 1.24
+SLIDE_BOUNDS = (120, 180, 960, 970)
 
 IMAGE_OUTPUT_DIR = "generated_images"
 os.makedirs(IMAGE_OUTPUT_DIR, exist_ok=True)
@@ -130,11 +139,12 @@ MONOCHROME_COLORS = {
 
 
 class ConfessionImageGenerator:
-    def __init__(self, confession: Confession):
+    def __init__(self, confession: Confession, output_dir: str | None = None):
+        self.output_dir = output_dir or IMAGE_OUTPUT_DIR
         self.confession = confession
         self.img_width = 1080
         self.img_height = 1080
-        self.max_chars_per_slide = 360
+        self.max_chars_per_slide = MAX_REEL_CHARS
         self.theme = self.select_theme()
 
     def select_theme(self) -> dict:
@@ -147,11 +157,8 @@ class ConfessionImageGenerator:
 
     def load_font(self, size: int):
         font_path = os.path.join("assets", "NotoSansDevanagari-Regular.ttf")
-        try:
-            return ImageFont.truetype(font_path, size)
-        except Exception as exc:
-            print(f"Font loading error: {exc}")
-            return ImageFont.load_default()
+        # Missing fonts must not silently replace Hindi with unreadable fallback glyphs.
+        return ImageFont.truetype(font_path, size)
 
     def interpolate_color(self, start: tuple[int, int, int], end: tuple[int, int, int], ratio: float) -> tuple[int, int, int]:
         return tuple(
@@ -195,14 +202,14 @@ class ConfessionImageGenerator:
         return Image.new("RGB", (width, height), color=MONOCHROME_COLORS["bg"])
 
     def measure_text(self, draw: ImageDraw.ImageDraw, text: str, font) -> tuple[int, int]:
-        bbox = draw.textbbox((0, 0), text, font=font)
+        bbox = line_bbox(draw, text, font)
         return bbox[2] - bbox[0], bbox[3] - bbox[1]
 
     def break_long_word(self, draw: ImageDraw.ImageDraw, word: str, font, max_width: int) -> list[str]:
         chunks = []
         current = ""
 
-        for char in word:
+        for char in graphemes(word):
             candidate = f"{current}{char}"
             candidate_width, _ = self.measure_text(draw, candidate, font)
             if candidate_width <= max_width or not current:
@@ -309,22 +316,21 @@ class ConfessionImageGenerator:
         max_height: int,
         line_height_factor: float,
     ):
-        current_size = start_size
-
-        while current_size >= min_size:
-            font = self.load_font(current_size)
+        for size in range(start_size, min_size - 1, -2):
+            font = self.load_font(size)
             lines = self.wrap_text_by_width(draw, text, font, max_width)
-            size_value = font.size if hasattr(font, "size") else current_size
-            line_height = int(size_value * line_height_factor)
-            if len(lines) * line_height <= max_height:
-                return font, lines, line_height
-            current_size -= 2
+            height = self.line_height(draw, lines, font, line_height_factor)
+            if len(lines) * height <= max_height and all(
+                self.measure_text(draw, line, font)[0] <= max_width for line in lines
+            ):
+                return font, lines, height
+        raise ValueError("Text cannot fit the readable panel")
 
-        font = self.load_font(min_size)
-        lines = self.wrap_text_by_width(draw, text, font, max_width)
-        size_value = font.size if hasattr(font, "size") else min_size
-        line_height = int(size_value * line_height_factor)
-        return font, lines, line_height
+    def line_height(self, draw, lines: list[str], font, factor: float) -> int:
+        # Some Indic marks and emoji extend above or below the Latin font metrics.
+        boxes = [line_bbox(draw, line, font) for line in lines]
+        ink = max(box[3] for box in boxes) - min(box[1] for box in boxes)
+        return max(int(font.size * factor), ink + 4)
 
     def draw_patterned_panel(
         self,
@@ -490,74 +496,32 @@ class ConfessionImageGenerator:
         total_height = len(lines) * line_height
         start_y = bounds[1] + ((bounds[3] - bounds[1] - total_height) // 2)
 
-        for index, line in enumerate(lines):
-            line_width, _ = self.measure_text(draw, line, body_font)
-            x = (bounds[0] + bounds[2] - line_width) // 2
-            y = start_y + (index * line_height)
-            draw.text((x, y), line, font=body_font, fill=fill)
+        boxes = [line_bbox(draw, line, body_font) for line in lines]
+        top = min(box[1] for box in boxes)
+        for index, (line, box) in enumerate(zip(lines, boxes, strict=True)):
+            x = (bounds[0] + bounds[2] - box[0] - box[2]) // 2
+            y = start_y + index * line_height - top
+            draw_line(draw, (x, y), line, body_font, fill)
 
     def split_text_into_slides(self) -> list[str]:
-        if len(self.confession.text) <= self.max_chars_per_slide:
-            return [self.confession.text]
+        draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+        left, top, right, bottom = SLIDE_BOUNDS
 
-        sentences = self.confession.text.replace("!", ".").replace("?", ".").split(".")
-        sentences = [sentence.strip() for sentence in sentences if sentence.strip()]
+        def fits(text: str) -> bool:
+            try:
+                self.fit_font_to_panel(
+                    draw, text, SLIDE_FONT_MIN, SLIDE_FONT_MIN,
+                    right - left, bottom - top, SLIDE_LINE_HEIGHT,
+                )
+            except ValueError:
+                return False
+            return True
 
-        slides = []
-        current_slide = ""
-
-        for sentence in sentences:
-            if len(sentence) > self.max_chars_per_slide:
-                comma_chunks = [chunk.strip() for chunk in sentence.split(",") if chunk.strip()]
-                for chunk in comma_chunks:
-                    if len(current_slide) + len(chunk) + 2 > self.max_chars_per_slide:
-                        if current_slide:
-                            slides.append(current_slide.strip())
-                            current_slide = chunk + ","
-                        else:
-                            words = chunk.split()
-                            temp_slide = ""
-                            for word in words:
-                                if len(temp_slide) + len(word) + 1 > self.max_chars_per_slide:
-                                    if temp_slide:
-                                        slides.append(temp_slide.strip() + ",")
-                                        temp_slide = word
-                                    else:
-                                        slides.append(word[: self.max_chars_per_slide - 3] + "...")
-                                        temp_slide = ""
-                                else:
-                                    temp_slide = f"{temp_slide} {word}".strip()
-                            if temp_slide:
-                                current_slide = temp_slide + ","
-                    else:
-                        current_slide = f"{current_slide} {chunk},".strip()
-            else:
-                if len(current_slide) + len(sentence) + 2 > self.max_chars_per_slide:
-                    if current_slide:
-                        slides.append(current_slide.strip())
-                        current_slide = sentence + "."
-                    else:
-                        words = sentence.split()
-                        temp_slide = ""
-                        for word in words:
-                            if len(temp_slide) + len(word) + 1 > self.max_chars_per_slide:
-                                if temp_slide:
-                                    slides.append(temp_slide.strip() + ".")
-                                    temp_slide = word
-                                else:
-                                    slides.append(word[: self.max_chars_per_slide - 3] + "...")
-                                    temp_slide = ""
-                            else:
-                                temp_slide = f"{temp_slide} {word}".strip()
-                        if temp_slide:
-                            current_slide = temp_slide + "."
-                else:
-                    current_slide = f"{current_slide} {sentence}.".strip()
-
-        if current_slide:
-            slides.append(current_slide.strip())
-
-        return slides
+        text = self.confession.text
+        pages = paginate(text, self.max_chars_per_slide, fits)
+        if not pages or "".join(pages) != text:
+            raise ValueError("Cannot render the entire confession")
+        return pages
 
     def create_intro_slide(self, total_slides: int) -> str:
         img = self.create_monochrome_background(self.img_width, self.img_height)
@@ -594,7 +558,7 @@ class ConfessionImageGenerator:
 
         self.draw_slide_indicator(draw, 1, total_slides, helper_font, self.img_width, self.img_height)
 
-        image_path = os.path.join(IMAGE_OUTPUT_DIR, f"confession_{self.confession.row_num}_slide_1.png")
+        image_path = os.path.join(self.output_dir, f"confession_{self.confession.row_num}_slide_1.png")
         img.save(image_path, optimize=True)
         return image_path
 
@@ -614,50 +578,82 @@ class ConfessionImageGenerator:
         self.draw_centered_text_block(
             draw,
             text,
-            bounds=(120, 180, self.img_width - 120, self.img_height - 110),
+            bounds=SLIDE_BOUNDS,
             start_size=min(self.get_body_font_size(text) + 12, 72),
-            min_size=34,
-            line_height_factor=1.18,
+            min_size=SLIDE_FONT_MIN,
+            line_height_factor=SLIDE_LINE_HEIGHT,
             fill=MONOCHROME_COLORS["text"],
         )
 
         if total_slides > 1:
             self.draw_slide_indicator(draw, slide_num, total_slides, indicator_font, self.img_width, self.img_height)
 
-        filename = f"confession_{self.confession.row_num}_slide_{slide_num}.png"
-        image_path = os.path.join(IMAGE_OUTPUT_DIR, filename)
-        img.save(image_path, optimize=True)
+        filename = f"confession_{self.confession.row_num}_slide_{slide_num}.jpg"
+        image_path = os.path.join(self.output_dir, filename)
+        img.save(image_path, quality=95, subsampling=0)
         return image_path
 
-    def create_reel_image(self, text: str, colors: dict | None = None) -> str:
-        del colors
+    def create_reel_cards(self, beats: list[Beat], directory: Path) -> list[Path]:
+        """Keep the layout fixed. A new beat adds lines without moving the setup."""
+        if "".join(beat.text for beat in beats) != self.confession.text:
+            raise ValueError("The Reel must contain the complete confession")
+        left, right = 96, 936
+        width = right - left  # Same 840 px minimum-fit test as the square cards.
+        gap = 48
+        template = Image.new("RGB", (1080, 1920), "#090a0c")
+        draw = ImageDraw.Draw(template)
+        accent = (255, 203, 94)
+        white = (249, 248, 244)
+        draw.text((left, 302), "IITK QUICK CONFESSIONS", font=self.load_font(32),
+                  fill=white, anchor="lm")
+        draw.text((right, 302), self.get_confession_number_label(), font=self.load_font(32),
+                  fill=accent, anchor="rm")
 
-        reel_width = 1080
-        reel_height = 1920
-        img = self.create_monochrome_background(reel_width, reel_height)
-        draw = ImageDraw.Draw(img)
+        # Measure the final card first. Every earlier stage shares its baselines.
+        for size in range(76, 33, -2):
+            font = self.load_font(size)
+            groups = [self.wrap_text_by_width(draw, beat.text, font, width) for beat in beats]
+            lines = [line for group in groups for line in group]
+            step = self.line_height(draw, lines, font, 1.26)
+            height = len(lines) * step + gap * (len(groups) - 1)
+            if height <= 1050 and all(self.measure_text(draw, line, font)[0] <= width for line in lines):
+                break
+        else:
+            raise ValueError("Reel cannot fit without clipping")
 
-        self.draw_monochrome_header(
-            draw,
-            reel_width,
-            title_y=132,
-            count_y=188,
-            title_size=34,
-            count_size=32,
-        )
-        self.draw_centered_text_block(
-            draw,
-            text,
-            bounds=(110, 330, reel_width - 110, reel_height - 200),
-            start_size=min(self.get_body_font_size(text, is_reel=True) + 10, 78),
-            min_size=36,
-            line_height_factor=1.2,
-            fill=MONOCHROME_COLORS["text"],
-        )
-
-        image_path = os.path.join(IMAGE_OUTPUT_DIR, f"confession_{self.confession.row_num}_reel.png")
-        img.save(image_path, optimize=True)
-        return image_path
+        # Avoid leaving a single short word on its own at the end of a beat.
+        for group, beat in zip(groups, beats, strict=True):
+            if len(group) < 2 or " " in group[-1] or "\n" in beat.text.strip():
+                continue
+            prefix, _, word = group[-2].rpartition(" ")
+            tail = word + " " + group[-1]
+            if " " in prefix and tail in beat.text and self.measure_text(draw, tail, font)[0] <= width:
+                group[-2:] = [prefix, tail]
+        lines = [line for group in groups for line in group]
+        top = min(line_bbox(draw, line, font)[1] for line in lines)
+        paths = []
+        for stage in range(len(groups)):
+            image = template.copy()
+            draw = ImageDraw.Draw(image)
+            segment = (width + 12) // len(groups)
+            for i in range(len(groups)):
+                x = left + segment * i
+                draw.rounded_rectangle((x, 368, x + segment - 12, 374), radius=3,
+                                       fill=accent if i <= stage else (56, 57, 60))
+            y = 951 - height // 2 - top
+            for i, group in enumerate(groups[:stage + 1]):
+                color = white if i == stage else (184, 186, 192)
+                if i and i == len(groups) - 1:
+                    color = accent
+                for line in group:
+                    x = left - line_bbox(draw, line, font)[0]
+                    draw_line(draw, (x, y), line, font, color)
+                    y += step
+                y += gap
+            path = directory / f"beat_{stage}.png"
+            image.save(path)
+            paths.append(path)
+        return paths
 
     def create_story_image(
         self,
@@ -705,27 +701,15 @@ class ConfessionImageGenerator:
                 anchor="mm",
             )
 
-        image_path = os.path.join(IMAGE_OUTPUT_DIR, f"confession_{self.confession.row_num}_story.png")
+        image_path = os.path.join(self.output_dir, f"confession_{self.confession.row_num}_story.png")
         img.save(image_path, optimize=True)
         return image_path
 
-    def generate_confession_images(self) -> list[str]:
-        body_slides = self.split_text_into_slides()
-
-        max_body_slides = 10
-        if len(body_slides) > max_body_slides:
-            print(
-                f"Warning: Confession {self.confession.row_num} has {len(body_slides)} slides. "
-                f"Truncating body slides to {max_body_slides} to fit Instagram's carousel limit."
-            )
-            body_slides = body_slides[:max_body_slides]
-
-        image_paths = []
-        total_slides = len(body_slides)
-
-        print(f"Generating {total_slides} slide(s) for confession {self.confession.row_num}")
-
-        for offset, slide_text in enumerate(body_slides, start=1):
-            image_paths.append(self.create_slide_image(slide_text, offset, total_slides))
-
-        return image_paths
+    def generate_confession_images(self, slides: list[str] | None = None) -> list[str]:
+        pages = self.split_text_into_slides() if slides is None else slides
+        if not pages or len(pages) > MAX_CAROUSEL_ITEMS or "".join(pages) != self.confession.text:
+            raise ValueError("Cannot publish an incomplete or oversized carousel")
+        return [
+            self.create_slide_image(page, index, len(pages))
+            for index, page in enumerate(pages, start=1)
+        ]

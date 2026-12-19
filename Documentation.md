@@ -35,6 +35,24 @@ For example, a student who finds their missing cycle outside another lecture hal
 
 The runner drops lines over 14 words or 100 characters, hashtags, admin labels, copied passages and common engagement prompts. It skips a caption already used on another successful post in the same run. An approved confession can still go out without a caption. Only the Reel or the carousel parent gets the line. The original confession stays on the media.
 
+### Presentation
+
+The optional timing hint is part of the existing safety response. A story with three sentences might return this field.
+
+```json
+{
+  "presentation": {
+    "format": "punchline_reel",
+    "opening_end_sentence": 1,
+    "reveal_start_sentence": 3,
+    "suggested_duration_seconds": 12,
+    "tone": "sarcastic"
+  }
+}
+```
+
+Sentence 1 appears first, sentence 2 joins it, and the ending from sentence 3 onward appears last. [Timing](src/reel_timing.py) can extend the suggested duration for readability. Only the source text is drawn. A missing hint leaves the confession on one card. Multi-card confessions always use a complete carousel. Anything requiring more than 20 cards stays pending for review.
+
 ### Checking quality
 
 Run offline tests with `PYTHONPATH=src uv run --frozen python -m unittest discover -s tests -v`. They simulate the model, Sheets and Instagram.

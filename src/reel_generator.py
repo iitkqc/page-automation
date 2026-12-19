@@ -1,59 +1,74 @@
+"""Encode one to three cumulative cards with a short dissolve at each reveal."""
+
 import subprocess
-import os
+from pathlib import Path
 
-class FfmpegReelGenerator:
-    def __init__(self, image_path: str, output_path: str, music_path: str = "assets/audio1.mp3"):
-        self.image_path = image_path
-        self.output_path = output_path
-        self.music_path = music_path
-        self.duration = 60  # seconds
+from reel_timing import FPS, Beat
 
-    def create_reel(self):
-        """
-        Uses FFmpeg to create a video:
-        1. Loops image (already 9:16, 1080x1920)
-        2. Adds audio
-        3. Cuts to shortest stream (usually audio or fixed duration)
-        """
-        if not os.path.exists(self.music_path):
-            print(f"Music file not found at {self.music_path}.")
-            return None
 
-        # FFmpeg command breakdown:
-        # -loop 1 -i img    : Input image, looped infinitely
-        # -i audio          : Input audio
-        # -c:v libx264      : Video codec
-        # -tune stillimage  : Optimization for static images (tiny file size, low CPU)
-        # -c:a aac          : Audio codec
-        # -b:a 128k         : Audio bitrate
-        # -pix_fmt yuv420p  : Pixel format for compatibility
-        # -t 60             : Duration (60 seconds)
-        # -shortest         : End when the shortest input ends
+def create_reel(
+    cards: list[Path], beats: list[Beat], output: Path, music: str = "assets/audio1.mp3"
+) -> None:
+    if not 1 <= len(cards) == len(beats) <= 3:
+        raise ValueError("A Reel requires a card for every beat")
+    transition = 6  # frames, included in the next beat's settling allowance
+    cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-filter_complex_threads", "2"]
+    filters = []
+    elapsed = 0
+    video = "0:v"
+    for i, (card, beat) in enumerate(zip(cards, beats, strict=True)):
+        # Keep the outgoing card alive through the dissolve without cutting the ending.
+        duration = (beat.frames + (transition if i < len(cards) - 1 else 0)) / FPS
+        cmd += ["-loop", "1", "-framerate", str(FPS), "-t", str(duration), "-i", str(card)]
+        if i:
+            filters.append(
+                f"[{video}][{i}:v]xfade=transition=fade:duration={transition / FPS}:"
+                f"offset={elapsed / FPS}[v{i}]"
+            )
+            video = f"v{i}"
+        elapsed += beat.frames
 
-        cmd = [
-            'ffmpeg',
-            '-y',                  # Overwrite output file
-            '-loop', '1',          # Loop the image
-            '-i', self.image_path, # Input 0: Image (already 9:16)
-            '-i', self.music_path, # Input 1: Audio
-            '-c:v', 'libx264',     # H.264 Video
-            '-tune', 'stillimage', # OPTIMIZATION: Critical for performance
-            '-c:a', 'aac',         # AAC Audio
-            '-b:a', '128k',        # Audio bitrate
-            '-pix_fmt', 'yuv420p', # Ensure mobile compatibility
-            '-t', str(self.duration), # Force duration
-            '-shortest',           # Stop if audio is shorter than duration
-            self.output_path
-        ]
-
-        try:
-            # Run command, suppress output unless error
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            print(f"Reel generated successfully: {self.output_path}")
-            return self.output_path
-        except subprocess.CalledProcessError as e:
-            print(f"FFmpeg Error: {e.stderr.decode()}")
-            return None
-        except FileNotFoundError:
-            print("FFmpeg not found. Ensure it is installed in GitHub Actions.")
-            return None
+    seconds = elapsed / FPS
+    cmd += ["-stream_loop", "-1", "-i", music]
+    if filters:
+        cmd += ["-filter_complex", ";".join(filters)]
+    cmd += [
+        "-map",
+        f"[{video}]" if filters else video,
+        "-map",
+        f"{len(cards)}:a:0",
+        "-t",
+        str(seconds),
+        "-map_metadata",
+        "-1",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-tune",
+        "stillimage",
+        "-pix_fmt",
+        "yuv420p",
+        "-r",
+        str(FPS),
+        "-maxrate",
+        "20M",
+        "-bufsize",
+        "25M",
+        "-c:a",
+        "aac",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-b:a",
+        "128k",
+        "-af",
+        f"afade=t=out:st={seconds - 0.5}:d=0.5",
+        "-movflags",
+        "+faststart",
+        "-use_editlist",
+        "0",
+        str(output),
+    ]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=180)
