@@ -73,7 +73,7 @@ After setup, an operator can deliberately publish from the repository root with 
 
 The token in the first tab's last header cell is not a GitHub secret, so GitHub cannot hide it automatically, and this repository's Actions logs are public. The publisher registers the token with the runner as a masked value before using it, and again after the refresh on the 28th. Instagram requests send it in a header, and failures print status codes, never request URLs or exception text. Keep it that way.
 
-If a log, screenshot or message may have contained the token:
+Replacing the token is the owner's decision. To replace it:
 
 1. Remove the app's access to the Instagram account. In the Instagram app this is under **Website permissions › Apps and websites**. A new token alone is not enough, because anyone holding a copied long-lived token can keep refreshing it while it remains valid.
 2. In the Meta App Dashboard, open **Instagram › API setup with Instagram business login** and click **Generate token** for the account. Add the account again first if it is no longer listed. Dashboard tokens are long-lived (60 days).
