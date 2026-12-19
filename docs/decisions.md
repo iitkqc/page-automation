@@ -2,6 +2,12 @@
 
 Keep the newest decision first. For each change, record the date, evidence and its limits, the rule we chose, alternatives, a way to check the outcome and how to reverse it. Keep private submissions, credentials and personal account details out of this log.
 
+## 2026-12-19 · Keep the classic black background
+
+The page owner reported reader complaints about background changes. Use solid black (`#000000`) for every Reel frame, carousel card and Story, regardless of sentiment or topic. This is a brand preference. We have no reach measurement for it.
+
+All formats use the [same background helper](../src/confession_image_generator.py). The amber reveal, progress marks and timing stay unchanged. The [rendering test](../tests/test_reels.py) checks a blank margin on each output. If the brand changes, update the shared color and the test together.
+
 ## 2026-12-19 · Optional Mem0 recovery for feed topics
 
 **Decision.** Keep the Google Sheets history as QC’s primary record. Use a single Mem0 snapshot to recover the three most recent categories if that tab is empty, unrecognized or unavailable. If neither source works, the runner uses successes in the current run. Mem0 cannot approve a submission, generate a caption or change the quality window. The submission sheet and safety service are still required.

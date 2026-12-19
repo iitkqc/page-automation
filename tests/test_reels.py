@@ -166,6 +166,20 @@ class ReelTests(unittest.TestCase):
                         self.assertEqual(rgb.index(max(rgb)), expected)
                     offset += beat.frames
 
+    def test_every_format_keeps_the_classic_black_background(self):
+        with TemporaryDirectory() as folder:
+            post = Confession("test", 1, TEXT, count=123, sentiment="Positive")
+            generator = ConfessionImageGenerator(post, folder)
+            paths = [generator.create_slide_image(TEXT, 1, 2), generator.create_story_image(TEXT)]
+            for name, plan in (("plain", None), ("timed", PunchlinePlan(**PLAN))):
+                directory = Path(folder) / name
+                directory.mkdir()
+                paths.extend(generator.create_reel_cards(reel_beats(TEXT, plan), directory))
+            for path in paths:
+                with self.subTest(card=path), Image.open(path) as image:
+                    # This margin is outside all text, numbering and progress bars.
+                    self.assertIsNone(image.crop((0, 0, 16, image.height)).getbbox())
+
     def test_rendered_card_has_no_premature_reveal(self):
         post = Confession("test", 1, TEXT, count=123)
         beats = reel_beats(post.text, PunchlinePlan(**PLAN))

@@ -600,7 +600,7 @@ class ConfessionImageGenerator:
         left, right = 96, 936
         width = right - left  # Same 840 px minimum-fit test as the square cards.
         gap = 48
-        template = Image.new("RGB", (1080, 1920), "#090a0c")
+        template = self.create_monochrome_background(1080, 1920)
         draw = ImageDraw.Draw(template)
         accent = (255, 203, 94)
         white = (249, 248, 244)
