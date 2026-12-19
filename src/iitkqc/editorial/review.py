@@ -1,5 +1,6 @@
 """Review candidates before handing any part of a batch to the publisher."""
 
+from iitkqc.editorial.duplicates import normalized_text
 from iitkqc.integrations.nvidia import NvidiaReviewer
 from iitkqc.models import Confession
 
@@ -18,15 +19,19 @@ def moderate(
         post.moderation_passed = False
         post.presentation = None
         post.story_review_reason = ""
-        key = " ".join(post.text.casefold().split())
+        post.review_decision = ""
+        key = normalized_text(post.text)
         if not key or key in seen:
+            post.review_decision = "duplicate"
             continue
         if not post.force_post and len(post.text) < MIN_REGULAR_LENGTH:
+            post.review_decision = "too_short"
             continue
 
         seen.add(key)
         review = reviewer.review(post.text)
         if review.is_safe is not True:
+            post.review_decision = review.safety_issues[0] if review.safety_issues else "unsafe"
             post.story_review_reason = review.story_review_reason.strip()
             continue
 

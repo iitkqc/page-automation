@@ -15,9 +15,9 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 ## What happens on each run
 
 1. The safety prompt considers the original text, including identifying clues, before a submission can compete. Approved `Post = 1` rows get priority in sheet order and receive a fresh safety check on every attempt. Rejected priority rows stay pending. The runner skips repeated text within a run after normalizing case and whitespace.
-2. If slots remain, the runner considers up to five of the oldest open regular entries. The 60-character minimum still applies. Review holds with valid cached approvals do not occupy this window. The private `QC Queue` tab retains good runners-up across runs, including when newer rows have already been published.
+2. If slots remain, the runner considers up to five of the oldest open regular entries. The 60-character minimum still applies. Local short-text and duplicate exclusions do not use model-review slots; the local scan is capped at 50 rows. All recognized source tabs contribute published or unverified history for duplicate checks. Review holds with valid cached approvals do not occupy this window. The private `QC Queue` tab retains good runners-up across runs, including when newer rows have already been published.
 3. An unchanged regular entry can reuse its approved moderation metadata and ratings. The cache is bound to exact text, timestamp, source row, priority flag, model, prompts, approval schema and NVIDIA credential. An edit or invalid token requires a fresh safety check and score. One ranking call receives only newly approved text and temporary IDs. A public rejection Story, if proposed, gets a separate safety check on its combined text.
-4. The model returns five integers from 0 to 4 per entry. [Python](../src/iitkqc/models.py) multiplies each by its percentage weight, adds the results and divides by four. For example, `[4, 3, 4, 3, 4]` earns `91.25/100`. The raw score determines eligibility before any age bonus. The runner logs winning ratings without including submission text in the score log.
+4. The model returns five integers from 0 to 4 per entry. [Python](../src/iitkqc/models.py) multiplies each by its percentage weight, adds the results and divides by four. For example, `[4, 3, 4, 3, 4]` earns `91.25/100`. The raw score determines eligibility before any age bonus. The runner logs winning ratings without including submission text in the score log. The private queue retains every completed score and its five ratings, including low scores, plus the exclusion or hold decision. Moderation failures have no quality score.
 5. Missing, duplicate or invalid ratings and ambiguous approvals stop publication and leave the batch pending. Eligible entries that lose a close selection remain ready. Unsafe, duplicate, short or below-threshold regular entries become skipped after processing completes. A failed publication consumes one attempt and keeps its record for retry or review.
 
 | Raw score | Regular selection |
@@ -89,6 +89,8 @@ The optional timing hint is part of the existing safety response. A story with t
 Sentence 1 appears first, sentence 2 joins it, and the ending from sentence 3 onward appears last. [Timing](../src/iitkqc/media/timing.py) can extend the suggested duration for readability. Only the source text is drawn. A missing hint leaves the confession on one card. Multi-card confessions always use a complete carousel. A regular submission requiring more than 20 cards enters queue review while its form status stays blank. The ending is never truncated to meet the limit.
 
 ## Checking quality
+
+The [reusable evaluation runner](evaluations.md) measures repeated safety decisions, score stability, threshold crossings, request counts and latency. Its default invocation makes no API calls.
 
 Run offline tests with `uv run --frozen python -m unittest discover -s tests -v`. They simulate the model, Sheets and Instagram.
 

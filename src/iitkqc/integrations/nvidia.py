@@ -7,6 +7,7 @@ from iitkqc.editorial.cache import ReviewCache
 from iitkqc.editorial.captions import clean_caption
 from iitkqc.editorial.diversity import RankedPost
 from iitkqc.editorial.prompts import MODERATION_PROMPT, SCORING_PROMPT
+from iitkqc.editorial.safety import safety_issue
 from iitkqc.editorial.topics import normalize_category
 from iitkqc.media.timing import timing_sentences
 from iitkqc.models import (
@@ -68,11 +69,26 @@ class NvidiaReviewer:
             ) from None
 
     def review(self, confession_text: str, *, allow_reel: bool = True) -> ModerationResponse:
+        if issue := safety_issue(confession_text):
+            return ModerationResponse(
+                is_safe=False,
+                rejection_reason=issue.replace("_", " "),
+                sentiment="Neutral",
+                category="campus_life",
+                story_share_candidate=False,
+                story_review_reason="",
+                safety_issues=[issue],
+            )
         data = {"text": confession_text}
         sentences = timing_sentences(confession_text) if allow_reel else []
         if sentences:
             data["sentences"] = sentences
         result = self._request_json(MODERATION_PROMPT, data, ModerationResponse)
+        if result.safety_issues:
+            result.is_safe = False
+            result.rejection_reason = result.safety_issues[0].replace("_", " ")
+            result.story_share_candidate = False
+            result.story_review_reason = ""
         if result.presentation and (
             not result.is_safe or result.presentation.reveal_start_sentence > len(sentences)
         ):

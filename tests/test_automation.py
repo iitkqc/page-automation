@@ -132,7 +132,8 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(winner.story_share_candidate)
         self.sheet.record_post.assert_any_call(rows[0])
         self.sheet.record_post.assert_any_call(winner)
-        self.sheet.mark_skipped.assert_called_once_with([11])
+        self.sheet.mark_skipped.assert_called_once_with([21, 11])
+        self.assertEqual(self.sheet.queue_entries[21].decision, "unsafe")
         self.assertEqual(self.sheet.queue_entries[10].state, "review")
         for number in (12, 14):
             self.assertEqual(self.sheet.queue_entries[number].state, "ready")

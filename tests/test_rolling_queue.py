@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import gspread
 
 from iitkqc.editorial.diversity import IST
+from iitkqc.editorial.duplicates import content_key
 from iitkqc.integrations.nvidia import NvidiaReviewer
 from iitkqc.integrations.queue_tab import QUEUE_COLUMNS, QUEUE_TAB
 from iitkqc.integrations.sheets import SubmissionSheet
@@ -45,6 +46,7 @@ class RollingQueueTests(unittest.TestCase):
         self.book = auth.return_value.open_by_url.return_value
         self.book.timezone = "Asia/Kolkata"
         self.book.locale = "en_IN"
+        self.book.worksheets.return_value = []
         self.book.batch_update.side_effect = self.apply
         self.book.worksheet.side_effect = gspread.WorksheetNotFound
         form = self.book.get_worksheet.return_value
@@ -67,7 +69,11 @@ class RollingQueueTests(unittest.TestCase):
             if "addSheet" in item:
                 props = item["addSheet"]["properties"]
                 self.assertEqual(props["title"], QUEUE_TAB)
-                tab = Mock(id=props["sheetId"], row_count=props["gridProperties"]["rowCount"])
+                tab = Mock(
+                    id=props["sheetId"],
+                    row_count=props["gridProperties"]["rowCount"],
+                    col_count=props["gridProperties"]["columnCount"],
+                )
                 tab.get_all_values.side_effect = lambda **kw: deepcopy(self.queue)
                 self.book.worksheet.side_effect = None
                 self.book.worksheet.return_value = tab
@@ -297,3 +303,101 @@ class RollingQueueTests(unittest.TestCase):
         self.poster.publication_uncertain = False
         self.assertEqual(self.batch(), [next_item])
         self.assertEqual(self.poster.publish_confession.call_args.args[0].count, 14)
+
+    def test_copy_of_a_published_post_never_reaches_the_model_or_publisher(self):
+        first = self.submit(85)
+        self.assertEqual(self.batch(), [first])
+        copy = self.submit(85)
+        self.rows[copy - 1][1] = self.rows[first - 1][1].upper().replace(".", "!")
+        self.assertEqual(self.batch(), [])
+        self.request.assert_not_called()
+        self.assertEqual(self.entry(copy)["decision"], "duplicate")
+        self.assertEqual(self.entry(copy)["state"], "skipped")
+        self.assertEqual(self.entry(copy)["duplicate_of"], first)
+        self.assertEqual(self.rows[0][4], "13")
+
+    def test_receipt_keeps_original_key_when_published_source_is_edited(self):
+        first = self.submit(85)
+        original = self.rows[first - 1][1]
+        self.poster.last_feed_media_id = "confirmed_feed_123"
+        self.batch()
+        receipt = self.entry(first)
+        self.assertEqual(receipt["media_id"], "confirmed_feed_123")
+        self.assertEqual(receipt["content_key"], content_key(original))
+        self.assertTrue(receipt["published_at"])
+        self.rows[first - 1][1] = "Edited historical source."
+        copy = self.submit(85)
+        self.rows[copy - 1][1] = original
+        self.assertEqual(self.batch(), [])
+        self.request.assert_not_called()
+        self.assertEqual(self.entry(copy)["decision"], "duplicate")
+
+    def test_local_exclusions_do_not_block_a_later_eligible_submission(self):
+        short = [self.submit(75) for _ in range(5)]
+        for number in short:
+            self.rows[number - 1][1] = "Too short."
+        eligible = self.submit(85)
+        self.assertEqual(self.batch(), [eligible])
+        self.assertEqual(self.request.call_count, 2)
+        for number in short:
+            self.assertEqual(self.entry(number)["decision"], "too_short")
+            self.assertEqual(self.entry(number)["state"], "skipped")
+
+    def test_unknown_active_history_holds_a_new_copy_without_model_calls(self):
+        blank = self.submit(85)
+        restored = self.submit(85, status="RESTORED")
+        for original in (blank, restored):
+            copy = self.submit(85)
+            self.rows[copy - 1][1] = self.rows[original - 1][1]
+            self.assertEqual(self.batch(), [])
+            self.request.assert_not_called()
+            self.assertEqual(self.entry(copy)["decision"], "publication_unverified")
+            self.assertEqual(self.entry(copy)["state"], "review")
+            self.assertEqual(self.entry(copy)["duplicate_of"], original)
+            self.assertEqual(self.batch(), [])
+            self.request.assert_not_called()
+
+    def test_reconciled_uncertain_receipt_blocks_original_after_source_edit(self):
+        first = self.submit(85)
+        original = self.rows[first - 1][1]
+        self.poster.publish_confession.return_value = False
+        self.poster.publication_uncertain = True
+        with self.assertRaises(RuntimeError):
+            self.batch()
+        self.rows[first - 1][2] = "1"
+        self.rows[0][4] = "13"
+        self.rows[first - 1][1] = "Edited after manual reconciliation."
+        self.poster.publish_confession.return_value = True
+        self.poster.publication_uncertain = False
+        copy = self.submit(85)
+        self.rows[copy - 1][1] = original
+        self.assertEqual(self.batch(), [])
+        self.request.assert_not_called()
+        self.assertEqual(self.entry(copy)["decision"], "duplicate")
+        self.assertEqual(self.entry(copy)["duplicate_of"], first)
+        self.assertEqual(self.rows[0][4], "13")
+
+    def test_short_published_copy_with_removed_apostrophe_is_skipped(self):
+        first = self.submit(85)
+        original = "I can't find my cycle, but my wing has a new mystery to solve tonight."
+        self.rows[first - 1][1] = original
+        self.ratings[original] = 85
+        self.assertEqual(self.batch(), [first])
+        copy = self.submit(85)
+        self.rows[copy - 1][1] = original.replace("'", "")
+        self.assertEqual(self.batch(), [])
+        self.request.assert_not_called()
+        self.assertEqual(self.entry(copy)["decision"], "duplicate")
+
+    def test_low_score_retains_components_and_does_not_need_reassessment(self):
+        low = self.submit(48.75)
+        self.assertEqual(self.batch(), [])
+        saved = self.entry(low)
+        self.assertEqual(saved["score"], 48.75)
+        self.assertEqual(saved["decision"], "low_score")
+        self.assertEqual(
+            json.loads(saved["ratings"]), dict(zip(FIELDS, RATINGS[48.75], strict=True))
+        )
+        self.assertEqual(saved["token"], "")
+        self.assertEqual(self.batch(), [])
+        self.request.assert_not_called()

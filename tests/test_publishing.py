@@ -103,6 +103,11 @@ class PublishingTests(unittest.TestCase):
             response([]),
             response({}),
             response({"id": " "}),
+            response({"id": 123}),
+            response({"id": None}),
+            response({"error": {"code": 9007}}, 408),
+            response({"error": {"code": 9007}}, 500),
+            response({"error": {"message": "Not ready for publishing"}}, 503),
         ):
             with self.subTest(failure=failure):
                 self.poster.publication_uncertain = False
@@ -112,6 +117,19 @@ class PublishingTests(unittest.TestCase):
                 self.assertTrue(self.poster.publication_uncertain)
                 self.post.assert_called_once()
                 self.sleep.assert_not_called()
+
+    def test_unknown_outcome_after_processing_rejection_stops_retries(self):
+        self.post.side_effect = [
+            response({"error": {"code": 9007}}, 400),
+            requests.Timeout(PRIVATE),
+            response({"id": "must-not-publish"}),
+        ]
+        self.assertEqual(self.poster.publish_instagram_post("item", [5, 10]), "")
+        self.assertTrue(self.poster.publication_uncertain)
+        self.assertEqual(self.post.call_count, 2)
+        self.sleep.assert_called_once_with(5)
+        for attempt in self.post.call_args_list:
+            self.assertEqual(attempt.kwargs["data"], {"creation_id": "item"})
 
     def test_explicit_publish_rejections_are_confirmed_failures_without_retry(self):
         for status in (400, 401, 403, 404, 429):
@@ -189,6 +207,7 @@ class PublishingTests(unittest.TestCase):
             self.assertTrue(self.poster.publish_confession(post))
             renderer.create_story_image.assert_called_once()
         self.assertFalse(self.poster.publication_uncertain)
+        self.assertEqual(self.poster.last_feed_media_id, "published")
         self.assertEqual(self.poster.confession_story_shares_posted, 0)
         self.sleep.assert_called_once_with(30)
 
@@ -217,6 +236,7 @@ class PublishingTests(unittest.TestCase):
             renderer.create_story_image.side_effect = story_path
             self.assertTrue(self.poster.publish_confession(post))
         self.assertFalse(self.poster.publication_uncertain)
+        self.assertEqual(self.poster.last_feed_media_id, "published-feed")
         self.assertEqual(self.poster.confession_story_shares_posted, 0)
         self.assertEqual(self.post.call_count, 4)
         self.assertEqual(
@@ -228,3 +248,123 @@ class PublishingTests(unittest.TestCase):
             ["feed-container", "story-container"],
         )
         self.assertEqual(self.sleep.call_args_list, [call(30), call(10)])
+
+    def test_successful_story_cannot_replace_the_feed_receipt(self):
+        post = Confession(PRIVATE, 1, PRIVATE, moderation_passed=True, story_share_candidate=True)
+        self.upload.side_effect = [
+            {"asset_id": "clip", "secure_url": PRIVATE},
+            {"asset_id": "story", "secure_url": PRIVATE},
+        ]
+        self.post.side_effect = [
+            response({"id": "feed-container"}),
+            response({"id": "published-feed"}),
+            response({"id": "story-container"}),
+            response({"id": "published-story"}),
+        ]
+        with (
+            patch("iitkqc.integrations.instagram.ConfessionImageGenerator") as generator,
+            patch("iitkqc.integrations.instagram.create_reel"),
+        ):
+            renderer = generator.return_value
+            renderer.split_text_into_slides.return_value = [post.text]
+            renderer.create_story_image.side_effect = lambda *args, **kwargs: str(
+                Path(generator.call_args.kwargs["output_dir"]) / "story.jpg"
+            )
+            self.assertIs(self.poster.publish_confession(post), True)
+        self.assertEqual(self.poster.last_feed_media_id, "published-feed")
+        self.assertFalse(self.poster.publication_uncertain)
+        self.assertEqual(self.poster.confession_story_shares_posted, 1)
+        self.assertEqual(self.post.call_count, 4)
+
+    def test_optional_story_exception_cannot_invalidate_the_feed_receipt(self):
+        post = Confession(PRIVATE, 1, PRIVATE, moderation_passed=True, story_share_candidate=True)
+        self.upload.return_value = {"asset_id": "clip", "secure_url": PRIVATE}
+        self.post.side_effect = [response({"id": "container"}), response({"id": "published"})]
+        with (
+            patch("iitkqc.integrations.instagram.ConfessionImageGenerator") as generator,
+            patch("iitkqc.integrations.instagram.create_reel"),
+            patch.object(
+                self.poster, "share_confession_to_story", side_effect=RuntimeError(PRIVATE)
+            ) as story,
+        ):
+            generator.return_value.split_text_into_slides.return_value = [post.text]
+            self.assertIs(self.poster.publish_confession(post), True)
+        story.assert_called_once()
+        self.assertEqual(self.poster.last_feed_media_id, "published")
+        self.assertFalse(self.poster.publication_uncertain)
+
+    def test_carousel_receipt_is_the_published_parent_not_a_container_or_child(self):
+        post = Confession(PRIVATE, 1, PRIVATE, moderation_passed=True)
+        self.upload.side_effect = [
+            {"asset_id": "first", "secure_url": "first-url"},
+            {"asset_id": "second", "secure_url": "second-url"},
+        ]
+        self.post.side_effect = [
+            response({"id": "first-child"}),
+            response({"id": "second-child"}),
+            response({"id": "carousel-container"}),
+            response({"error": {"code": 9007}}, 400),
+            response({"id": "published-carousel"}),
+        ]
+        with patch("iitkqc.integrations.instagram.ConfessionImageGenerator") as generator:
+            renderer = generator.return_value
+            renderer.split_text_into_slides.return_value = ["first", "second"]
+            renderer.generate_confession_images.return_value = ["first.jpg", "second.jpg"]
+            self.assertIs(self.poster.publish_confession(post), True)
+        self.assertEqual(self.poster.last_feed_media_id, "published-carousel")
+        self.assertFalse(self.poster.publication_uncertain)
+        self.assertEqual(self.sleep.call_args_list, [call(20), call(10)])
+        self.assertEqual(self.post.call_args.kwargs["data"], {"creation_id": "carousel-container"})
+
+    def test_receipt_and_uncertainty_are_cleared_before_each_confession_attempt(self):
+        approved = Confession(PRIVATE, 1, PRIVATE, moderation_passed=True)
+        unapproved = Confession(PRIVATE, 2, PRIVATE)
+        self.upload.return_value = {"asset_id": "clip", "secure_url": PRIVATE}
+        with (
+            patch("iitkqc.integrations.instagram.ConfessionImageGenerator") as generator,
+            patch("iitkqc.integrations.instagram.create_reel"),
+        ):
+            generator.return_value.split_text_into_slides.return_value = [approved.text]
+            for failure in ("moderation", "upload", "container", "publish", "unknown", "render"):
+                with self.subTest(failure=failure):
+                    self.post.side_effect = [
+                        response({"id": "container"}),
+                        response({"id": "previous-feed"}),
+                    ]
+                    self.assertIs(self.poster.publish_confession(approved), True)
+                    self.assertEqual(self.poster.last_feed_media_id, "previous-feed")
+                    self.post.reset_mock()
+                    self.post.side_effect = []
+                    self.poster.publication_uncertain = True
+
+                    if failure == "moderation":
+                        self.assertIs(self.poster.publish_confession(unapproved), False)
+                    elif failure == "upload":
+                        with patch.object(self.poster.uploads, "upload", return_value=""):
+                            self.assertIs(self.poster.publish_confession(approved), False)
+                    elif failure == "render":
+                        with (
+                            patch.object(
+                                generator.return_value,
+                                "split_text_into_slides",
+                                side_effect=ValueError,
+                            ),
+                            self.assertRaises(ValueError),
+                        ):
+                            self.poster.publish_confession(approved)
+                    else:
+                        self.post.side_effect = (
+                            [response({}, 400)]
+                            if failure == "container"
+                            else [
+                                response({"id": "container"}),
+                                requests.Timeout(PRIVATE)
+                                if failure == "unknown"
+                                else response({}, 400),
+                            ]
+                        )
+                        self.assertIs(self.poster.publish_confession(approved), False)
+                    self.assertEqual(self.poster.last_feed_media_id, "")
+                    self.assertIs(self.poster.publication_uncertain, failure == "unknown")
+                    if failure in ("moderation", "upload", "render"):
+                        self.post.assert_not_called()

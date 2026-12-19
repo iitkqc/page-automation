@@ -45,10 +45,14 @@ class InstagramPoster:
         self.confession_story_shares_posted = 0
         self.uploads = CloudinaryUploads()
         self.publication_uncertain = False
+        self.last_feed_media_id = ""
 
     @staticmethod
     def should_retry_publish(response: requests.Response | None) -> bool:
         if response is None:
+            return False
+        status = response.status_code
+        if not isinstance(status, int) or not 400 <= status < 500 or status == 408:
             return False
         try:
             error = _body(response).get("error")
@@ -192,11 +196,11 @@ class InstagramPoster:
             self.access_token = token
         return token
 
-    def _publish_after_wait(self, container: str, delay: int, retries: list[int]) -> bool:
+    def _publish_after_wait(self, container: str, delay: int, retries: list[int]) -> str:
         if not container:
-            return False
+            return ""
         time.sleep(delay)
-        return bool(self.publish_instagram_post(container, retry_delays=retries))
+        return self.publish_instagram_post(container, retry_delays=retries)
 
     def _share_story(self, generator: ConfessionImageGenerator, text: str, **layout) -> bool:
         path = ""
@@ -207,7 +211,7 @@ class InstagramPoster:
             url = self.uploads.upload(path)
             if not url:
                 return False
-            return self._publish_after_wait(self.create_instagram_story(url), 10, [5, 10, 15])
+            return bool(self._publish_after_wait(self.create_instagram_story(url), 10, [5, 10, 15]))
         except Exception as exc:
             print(f"Story share failed ({type(exc).__name__}).")
             return False
@@ -249,10 +253,12 @@ class InstagramPoster:
             )
 
     def publish_confession(self, confession: Confession) -> bool:
+        """Publish the feed and retain its confirmed ID in ``last_feed_media_id``."""
+        self.last_feed_media_id = ""
+        self.publication_uncertain = False
         if confession.moderation_passed is not True:
             print("Skipping post without moderation approval.")
             return False
-        self.publication_uncertain = False
         with TemporaryDirectory(prefix="qc-feed-", ignore_cleanup_errors=True) as folder:
             generator = ConfessionImageGenerator(confession, output_dir=folder)
             slides = generator.split_text_into_slides()
@@ -268,7 +274,8 @@ class InstagramPoster:
                 if len(urls) != len(slides) or not all(urls):
                     return False
                 container = self.create_instagram_carousel(urls, confession.caption)
-                return self._publish_after_wait(container, 20, [10, 15, 20])
+                self.last_feed_media_id = self._publish_after_wait(container, 20, [10, 15, 20])
+                return bool(self.last_feed_media_id)
 
             beats = reel_beats(confession.text, confession.presentation)
             directory = Path(folder)
@@ -281,9 +288,14 @@ class InstagramPoster:
             container = self.create_instagram_reel(
                 url, confession.caption, audio_id=self.pick_trending_music()
             )
-            if not self._publish_after_wait(container, 30, [15, 20, 30, 45]):
+            self.last_feed_media_id = self._publish_after_wait(container, 30, [15, 20, 30, 45])
+            if not self.last_feed_media_id:
                 return False
-            if len(beats) == 1 and len(confession.text) <= MAX_REEL_CHARS:
-                self.share_confession_to_story(confession, generator)
-            self.publication_uncertain = False
+            try:
+                if len(beats) == 1 and len(confession.text) <= MAX_REEL_CHARS:
+                    self.share_confession_to_story(confession, generator)
+            except Exception as exc:
+                print(f"Story share failed ({type(exc).__name__}).")
+            finally:
+                self.publication_uncertain = False
             return True

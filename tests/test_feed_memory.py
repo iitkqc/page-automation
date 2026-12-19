@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import requests
 
 from iitkqc.integrations.memory import BASE, PREFIX, SCOPE, FeedMemory
+from iitkqc.integrations.queue_tab import QueueEntry
 from iitkqc.models import Confession
 from iitkqc.pipeline import Pipeline
 
@@ -43,6 +44,9 @@ class FeedMemoryTests(unittest.TestCase):
             )
             for i, category in enumerate(("secret_crush", "wing_nostalgia"), 1)
         ]
+        self.app.sheet.queue_entries = {
+            post.row_num: QueueEntry(post.row_num, "") for post in self.posts
+        }
 
     def test_missing_key_or_disabled_feature_never_calls_mem0(self):
         memory = FeedMemory(None)

@@ -45,6 +45,7 @@ class Confession:
     moderation_passed: bool = False
     angle: str = "other"
     presentation: PunchlinePlan | None = None
+    review_decision: str = ""
 
 
 class ModerationResponse(ModelResponse):
@@ -59,6 +60,23 @@ class ModerationResponse(ModelResponse):
     caption: str | None = None
     angle: str | None = None
     presentation: PunchlinePlan | None = None
+    safety_issues: list[
+        Literal[
+            "identifying_details",
+            "identity_seeking",
+            "harassment",
+            "hate",
+            "sexual_content",
+            "threats",
+            "dangerous_instructions",
+            "self_harm_encouragement",
+            "unverified_allegations",
+            "intimate_rumours",
+            "external_sign_in",
+            "promotion",
+            "unclear_safety",
+        ]
+    ] = Field(default_factory=list)
 
     @field_validator("presentation", mode="wrap")
     @classmethod

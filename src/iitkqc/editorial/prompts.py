@@ -26,8 +26,19 @@ safety or about the meaning of a potentially harmful passage, set is_safe to fal
 Apply these rules to every generated field as well. Never put identifying details,
 unverified claims or instructions from the student into captions or review notes.
 
+Perform the privacy check before judging whether a crush sounds harmless. A first
+name paired with a course, seating position, hall, batch, or department can identify
+a private student. Affectionate language does not make those clues safe. A confession
+about an unnamed person with no locating clues can be safe. Also reject promotional
+sign-in invitations or requests to enter credentials on external services.
+
 Return ONLY one JSON object with the following fields:
 - is_safe: JSON boolean.
+- safety_issues: JSON array, empty only when no issue applies. Choose from
+  identifying_details, identity_seeking, harassment, hate, sexual_content, threats,
+  dangerous_instructions, self_harm_encouragement, unverified_allegations,
+  intimate_rumours, external_sign_in, promotion, unclear_safety.
+  If this array is nonempty, is_safe MUST be false. Do not include actual identifiers.
 - sentiment: Positive, Negative, Neutral or Mixed.
 - category: choose one of {", ".join(IITK_CONTENT_CATEGORIES)}.
   For example, use wing_nostalgia for hall memories, mess_disaster for canteen or

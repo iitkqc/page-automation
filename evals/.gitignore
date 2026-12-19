@@ -1,0 +1,3 @@
+# Evaluation reports may contain private input or model output.
+*.private.json
+results/

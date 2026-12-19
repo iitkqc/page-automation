@@ -13,6 +13,7 @@ from iitkqc.editorial.diversity import (
     close_contenders,
     time_slot,
 )
+from iitkqc.editorial.duplicates import content_key, near_duplicate
 from iitkqc.editorial.review import moderate, review_summary
 from iitkqc.editorial.selection import Selection, select_regular
 from iitkqc.editorial.topics import normalize_category
@@ -49,8 +50,57 @@ class Pipeline:
         entries = self.sheet.queue_entries
         priority = [post for post in submissions if post.force_post]
         regular = [post for post in submissions if not post.force_post]
+        published = getattr(self.sheet, "published_content", {})
+        history = getattr(self.sheet, "published_texts", [])
+        unverified = getattr(self.sheet, "unverified_content", {})
+        unverified_texts = getattr(self.sheet, "unverified_texts", [])
+        published = published if isinstance(published, dict) else {}
+        unverified = unverified if isinstance(unverified, dict) else {}
+        history = history if isinstance(history, list) else []
+        if isinstance(unverified_texts, list):
+            history = [*history, *unverified_texts]
+        priority_history = list(history)
         seen: set[str] = set()
-        manual = moderate(self.reviewer, priority, seen, limit=self.max_posts)
+        manual_candidates = []
+        manual_skipped = []
+        for post in priority:
+            entry = entries[post.row_num]
+            key = content_key(post.text)
+            duplicate = key in published
+            unknown = key in unverified
+            similar = next(
+                (row for row, text in priority_history if near_duplicate(post.text, text)), None
+            )
+            if duplicate or unknown or similar is not None:
+                reason = (
+                    "duplicate"
+                    if duplicate
+                    else "publication_unverified"
+                    if unknown
+                    else "near_duplicate"
+                )
+                entry.state = "pending" if duplicate else "review"
+                if entry.decision != reason or entry.content_key != key:
+                    entry.evaluated_at = now.isoformat(timespec="seconds")
+                entry.decision = reason
+                reference = published.get(key, unverified.get(key, similar or 0))
+                entry.duplicate_of = reference if reference != post.row_num else 0
+                entry.content_key = key
+                entry.token = ""
+                if duplicate:
+                    manual_skipped.append(post.row_num)
+            else:
+                manual_candidates.append(post)
+                priority_history.append((post.row_num, post.text))
+        manual = moderate(self.reviewer, manual_candidates, seen, limit=self.max_posts)
+        for post in manual_candidates:
+            if post.review_decision:
+                entry = entries[post.row_num]
+                entry.decision = post.review_decision
+                entry.evaluated_at = now.isoformat(timespec="seconds")
+                entry.content_key = content_key(post.text)
+                entry.token = ""
+                manual_skipped.append(post.row_num)
         for post in manual:
             entry = entries[post.row_num]
             entry.state = "ready"
@@ -58,10 +108,22 @@ class Pipeline:
             entry.category = post.category or ""
             entry.score = None
             entry.token = ""
+            entry.decision = "manual_ready"
+            entry.ratings = ""
+            entry.content_key = content_key(post.text)
 
         selection = Selection([], [], [], 0)
         if regular and len(manual) < self.max_posts:
-            selection = select_regular(regular, entries, self.reviewer, seen, now)
+            selection = select_regular(
+                regular,
+                entries,
+                self.reviewer,
+                seen,
+                now,
+                published_content=published,
+                published_texts=[*history, *((post.row_num, post.text) for post in manual)],
+                unverified_content=unverified,
+            )
 
         self.sheet.save_queue()
         if manual or selection.ranked:
@@ -76,8 +138,8 @@ class Pipeline:
             self._share_summary(selection.candidates)
             complete = True
 
-        if selection.skipped:
-            self.sheet.mark_skipped(selection.skipped)
+        if skipped := [*manual_skipped, *selection.skipped]:
+            self.sheet.mark_skipped(skipped)
         return complete
 
     def _share_summary(self, candidates: list[Confession]) -> None:
@@ -136,6 +198,15 @@ class Pipeline:
                 needs_review
                 or self.sheet.queue_entries[post.row_num].attempts >= MAX_REGULAR_ATTEMPTS
             )
+            self.sheet.queue_entries[post.row_num].decision = (
+                "publish_uncertain"
+                if uncertain
+                else "media_review"
+                if needs_review
+                else "failed_attempts"
+                if hold
+                else "publish_failed"
+            )
             self.sheet.record_failure(post, uncertain=uncertain, review=hold)
             if uncertain:
                 print(f"Reconcile sheet row {post.row_num} with Instagram before retrying.")
@@ -147,13 +218,18 @@ class Pipeline:
             return False
 
         try:
-            self.sheet.record_post(post)
+            media_id = getattr(self.poster, "last_feed_media_id", "")
+            if isinstance(media_id, str) and media_id:
+                self.sheet.record_post(post, media_id=media_id)
+            else:
+                self.sheet.record_post(post)
         except Exception:
             print(
                 f"Post is live. Reconcile sheet row {post.row_num} and the counter before retrying."
             )
             raise
         used_captions.add(key)
+        print("Feed publication confirmed and recorded.")
         return True
 
     def publish_batch(

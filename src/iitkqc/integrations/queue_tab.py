@@ -1,5 +1,7 @@
 """Versioned submission metadata in a dedicated tab of the form spreadsheet."""
 
+import json
+import re
 import secrets
 from collections.abc import Iterable, Sequence
 from dataclasses import astuple, dataclass, field, fields
@@ -9,9 +11,22 @@ from typing import Self
 import gspread
 from gspread.utils import ValueRenderOption
 
+from iitkqc.models import ConfessionScore
+
 QUEUE_TAB = "QC Queue"
 QUEUE_MARKER = "qc-queue-v1"
 STATES = {"pending", "ready", "review", "skipped", "publishing", "published", "retry", "uncertain"}
+LEGACY_QUEUE_COLUMNS = [
+    "row_num",
+    "submitted_at",
+    "state",
+    "attempts",
+    "evaluated_at",
+    "score",
+    "category",
+    "token",
+]
+RATING_FIELDS = set(ConfessionScore.model_fields) - {"id"}
 
 
 @dataclass
@@ -24,6 +39,12 @@ class QueueEntry:
     score: float | None = None
     category: str = ""
     token: str = field(default="", repr=False)
+    decision: str = ""
+    ratings: str = field(default="", repr=False)
+    media_id: str = field(default="", repr=False)
+    published_at: str = field(default="", repr=False)
+    content_key: str = field(default="", repr=False)
+    duplicate_of: int = 0
 
 
 QUEUE_COLUMNS = [column.name for column in fields(QueueEntry)]
@@ -39,21 +60,54 @@ def _integer(value, minimum: int = 0) -> int:
     return value
 
 
-def _records(rows: Iterable[Sequence]) -> dict[int, QueueEntry]:
+def _rating_object(pairs: list[tuple[str, object]]) -> dict:
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise ValueError
+    return values
+
+
+def _records(
+    rows: Iterable[Sequence], column_count: int = len(QUEUE_COLUMNS)
+) -> dict[int, QueueEntry]:
     entries = {}
     try:
         for row in rows:
-            if not 4 <= len(row) <= len(QUEUE_COLUMNS):
+            if not 4 <= len(row) <= column_count:
                 raise ValueError
             entry = QueueEntry(*row)
             entry.row_num = _integer(entry.row_num, 2)
             entry.attempts = _integer(entry.attempts)
             if entry.state not in STATES or entry.row_num in entries:
                 raise ValueError
-            for stamp in (entry.submitted_at, entry.evaluated_at):
+            for stamp in (entry.submitted_at, entry.evaluated_at, entry.published_at):
+                if not isinstance(stamp, str):
+                    raise ValueError
                 if stamp != "" and datetime.fromisoformat(stamp).tzinfo is None:
                     raise ValueError
             if not isinstance(entry.category, str) or not isinstance(entry.token, str):
+                raise ValueError
+            for value, pattern in (
+                (entry.decision, r"[a-z][a-z0-9_]{0,63}"),
+                (entry.media_id, r"[A-Za-z0-9_-]{1,128}"),
+                (entry.content_key, r"[0-9a-f]{64}"),
+            ):
+                if not isinstance(value, str) or (value and not re.fullmatch(pattern, value)):
+                    raise ValueError
+            if not isinstance(entry.ratings, str) or len(entry.ratings) > 1024:
+                raise ValueError
+            if entry.ratings:
+                ratings = json.loads(entry.ratings, object_pairs_hook=_rating_object)
+                if (
+                    not isinstance(ratings, dict)
+                    or ratings.keys() != RATING_FIELDS
+                    or any(
+                        type(value) is not int or not 0 <= value <= 4 for value in ratings.values()
+                    )
+                ):
+                    raise ValueError
+            entry.duplicate_of = _integer(0 if entry.duplicate_of == "" else entry.duplicate_of)
+            if entry.duplicate_of in (1, entry.row_num):
                 raise ValueError
             if entry.score in ("", None):
                 entry.score = None
@@ -102,6 +156,8 @@ class QueueTab:
     _sheet_id: int | None = None
     _capacity: int = 0
     entries: dict[int, QueueEntry] = field(default_factory=dict)
+    _column_capacity: int = 0
+    _legacy: bool = False
 
     def __post_init__(self) -> None:
         self._positions = {number: index for index, number in enumerate(self.entries, 2)}
@@ -124,11 +180,18 @@ class QueueTab:
             or rows[0][0] != QUEUE_MARKER
             or _integer(rows[0][1]) != form_id
             or any(value != "" for value in rows[0][3:])
-            or rows[1] != QUEUE_COLUMNS
+            or rows[1] not in (LEGACY_QUEUE_COLUMNS, QUEUE_COLUMNS)
         ):
             raise ValueError("Unrecognized queue worksheet")
         return cls(
-            book, form_id, _integer(rows[0][2], 2), sheet_id, tab.row_count, _records(rows[2:])
+            book,
+            form_id,
+            _integer(rows[0][2], 2),
+            sheet_id,
+            tab.row_count,
+            _records(rows[2:], len(rows[1])),
+            _integer(tab.col_count, len(rows[1])),
+            rows[1] == LEGACY_QUEUE_COLUMNS,
         )
 
     def save(self, entries: list[QueueEntry], *, extra_requests: list[dict] | None = None) -> None:
@@ -140,11 +203,13 @@ class QueueTab:
         requests = []
         sheet_id = self._sheet_id
         capacity = self._capacity
+        column_capacity = self._column_capacity
         if sheet_id is None:
             sheet_id = secrets.randbelow(2**31 - 1)
             if sheet_id >= self._form_id:
                 sheet_id += 1
             capacity = max(100, 2 + len(changes))
+            column_capacity = len(QUEUE_COLUMNS)
             properties = {
                 "sheetId": sheet_id,
                 "title": QUEUE_TAB,
@@ -152,6 +217,8 @@ class QueueTab:
             }
             requests.append({"addSheet": {"properties": properties}})
             writes[0] = [QUEUE_MARKER, self._form_id, self.first_row]
+            writes[1] = QUEUE_COLUMNS
+        elif self._legacy:
             writes[1] = QUEUE_COLUMNS
         for number, entry in changes.items():
             index = self._positions.get(number)
@@ -165,11 +232,22 @@ class QueueTab:
             requests.append({"appendDimension": growth})
             capacity = required
 
+        if column_capacity < len(QUEUE_COLUMNS):
+            growth = {
+                "sheetId": sheet_id,
+                "dimension": "COLUMNS",
+                "length": len(QUEUE_COLUMNS) - column_capacity,
+            }
+            requests.append({"appendDimension": growth})
+            column_capacity = len(QUEUE_COLUMNS)
+
         requests.extend(_updates(sheet_id, writes))
         requests.extend(extra_requests or [])
         if requests:
             self._book.batch_update({"requests": requests})
             self._sheet_id = sheet_id
             self._capacity = capacity
+            self._column_capacity = column_capacity
+            self._legacy = False
             self._positions.update(positions)
             self.entries.update(changes)
