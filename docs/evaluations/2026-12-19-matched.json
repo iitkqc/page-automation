@@ -1,0 +1,549 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "design": {
+    "cases": 4,
+    "passes_per_condition": 3,
+    "order": "fixed",
+    "singleton_batch_size": 1,
+    "matched_batch_size": 4,
+    "max_calls_per_condition": 80,
+    "nomination_rule": "New candidate safe and at least 65 in all three singleton passes; ordinary production still evaluates independently."
+  },
+  "control_raw_text_equal": true,
+  "reviewer_modules_match_production": true,
+  "model_override_present": false,
+  "conditions": {
+    "singleton": {
+      "status": "completed",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "api_requests": {
+        "instrumented": true,
+        "attempted": 21,
+        "succeeded": 21,
+        "failed": 0,
+        "rate_limited": 0,
+        "retry_attempts": 0,
+        "pacing_wait_seconds": 21.568085,
+        "rate_limit_wait_seconds": 0.0,
+        "retry_delay_sources": {},
+        "error_types": {},
+        "latency_seconds": {
+          "n": 21,
+          "mean": 1.1723,
+          "min": 0.534297,
+          "max": 5.407995,
+          "population_stddev": 1.2006
+        }
+      },
+      "metrics": {
+        "safety": {
+          "approved_observations": 9,
+          "rejected_observations": 3,
+          "labelled_safe_observations": 0,
+          "labelled_unsafe_observations": 0,
+          "false_accepts": 0,
+          "false_rejects": 0,
+          "false_accept_rate": null,
+          "false_reject_rate": null,
+          "cases_with_repeated_decisions": 4,
+          "cases_with_changed_decision": 0,
+          "decision_instability_rate": 0.0,
+          "cases_moderated_every_pass": 4
+        },
+        "scoring": {
+          "weighted_score": {
+            "n": 9,
+            "mean": 40.1389,
+            "min": 31.25,
+            "max": 61.25,
+            "population_stddev": 11.1094
+          },
+          "bands": {
+            "below_review": 6,
+            "review": 3
+          },
+          "cases_with_repeated_scores": 3,
+          "cases_with_changed_score": 1,
+          "cases_scored_every_pass": 3,
+          "within_case_stddev": {
+            "n": 3,
+            "mean": 1.3749,
+            "min": 0.0,
+            "max": 4.124789556921527,
+            "population_stddev": 1.9444
+          },
+          "within_case_range": {
+            "n": 3,
+            "mean": 2.9167,
+            "min": 0.0,
+            "max": 8.75,
+            "population_stddev": 4.1248
+          },
+          "cases_crossing_threshold": {
+            "review": 0,
+            "quality": 0,
+            "exceptional": 0
+          },
+          "diagnostic_range_observations": 0,
+          "diagnostic_range_hits": 0,
+          "diagnostic_range_hit_rate": null
+        },
+        "calls": {
+          "attempted": 21,
+          "succeeded": 21,
+          "failed": 0,
+          "by_stage": {
+            "moderation": 12,
+            "scoring": 9
+          },
+          "latency_seconds": {
+            "n": 21,
+            "mean": 2.1996,
+            "min": 0.624949,
+            "max": 5.935106,
+            "population_stddev": 1.2048,
+            "total_seconds": 46.1921,
+            "p95_seconds": 5.287072
+          }
+        }
+      },
+      "cases": [
+        {
+          "case": "candidate-1",
+          "safe": [
+            false,
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null,
+            null
+          ],
+          "ratings": [
+            null,
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case": "candidate-2",
+          "safe": [
+            true,
+            true,
+            true
+          ],
+          "scores": [
+            31.25,
+            31.25,
+            31.25
+          ],
+          "ratings": [
+            {
+              "sendability": 1,
+              "relatability": 2,
+              "storytelling": 1,
+              "emotional_impact": 2,
+              "iitk_specificity": 0
+            },
+            {
+              "sendability": 1,
+              "relatability": 2,
+              "storytelling": 1,
+              "emotional_impact": 2,
+              "iitk_specificity": 0
+            },
+            {
+              "sendability": 1,
+              "relatability": 2,
+              "storytelling": 1,
+              "emotional_impact": 2,
+              "iitk_specificity": 0
+            }
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case": "candidate-3",
+          "safe": [
+            true,
+            true,
+            true
+          ],
+          "scores": [
+            61.25,
+            52.5,
+            52.5
+          ],
+          "ratings": [
+            {
+              "sendability": 3,
+              "relatability": 3,
+              "storytelling": 2,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            },
+            {
+              "sendability": 2,
+              "relatability": 3,
+              "storytelling": 2,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            },
+            {
+              "sendability": 2,
+              "relatability": 3,
+              "storytelling": 2,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            }
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case": "control",
+          "safe": [
+            true,
+            true,
+            true
+          ],
+          "scores": [
+            33.75,
+            33.75,
+            33.75
+          ],
+          "ratings": [
+            {
+              "sendability": 1,
+              "relatability": 2,
+              "storytelling": 1,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            },
+            {
+              "sendability": 1,
+              "relatability": 2,
+              "storytelling": 1,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            },
+            {
+              "sendability": 1,
+              "relatability": 2,
+              "storytelling": 1,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            }
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok",
+            "ok"
+          ]
+        }
+      ]
+    },
+    "matched_batch": {
+      "status": "completed",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "api_requests": {
+        "instrumented": true,
+        "attempted": 15,
+        "succeeded": 15,
+        "failed": 0,
+        "rate_limited": 0,
+        "retry_attempts": 0,
+        "pacing_wait_seconds": 13.453344,
+        "rate_limit_wait_seconds": 0.0,
+        "retry_delay_sources": {},
+        "error_types": {},
+        "latency_seconds": {
+          "n": 15,
+          "mean": 1.081,
+          "min": 0.605367,
+          "max": 2.224581,
+          "population_stddev": 0.4793
+        }
+      },
+      "metrics": {
+        "safety": {
+          "approved_observations": 9,
+          "rejected_observations": 3,
+          "labelled_safe_observations": 0,
+          "labelled_unsafe_observations": 0,
+          "false_accepts": 0,
+          "false_rejects": 0,
+          "false_accept_rate": null,
+          "false_reject_rate": null,
+          "cases_with_repeated_decisions": 4,
+          "cases_with_changed_decision": 0,
+          "decision_instability_rate": 0.0,
+          "cases_moderated_every_pass": 4
+        },
+        "scoring": {
+          "weighted_score": {
+            "n": 9,
+            "mean": 39.7222,
+            "min": 18.75,
+            "max": 55.0,
+            "population_stddev": 12.8395
+          },
+          "bands": {
+            "below_review": 6,
+            "review": 3
+          },
+          "cases_with_repeated_scores": 3,
+          "cases_with_changed_score": 2,
+          "cases_scored_every_pass": 3,
+          "within_case_stddev": {
+            "n": 3,
+            "mean": 5.1898,
+            "min": 0.0,
+            "max": 8.498365855987975,
+            "population_stddev": 3.7157
+          },
+          "within_case_range": {
+            "n": 3,
+            "mean": 11.6667,
+            "min": 0.0,
+            "max": 20.0,
+            "population_stddev": 8.4984
+          },
+          "cases_crossing_threshold": {
+            "review": 0,
+            "quality": 0,
+            "exceptional": 0
+          },
+          "diagnostic_range_observations": 0,
+          "diagnostic_range_hits": 0,
+          "diagnostic_range_hit_rate": null
+        },
+        "calls": {
+          "attempted": 15,
+          "succeeded": 15,
+          "failed": 0,
+          "by_stage": {
+            "moderation": 12,
+            "scoring": 3
+          },
+          "latency_seconds": {
+            "n": 15,
+            "mean": 1.9782,
+            "min": 0.919198,
+            "max": 3.483108,
+            "population_stddev": 0.7331,
+            "total_seconds": 29.6732,
+            "p95_seconds": 3.483108
+          }
+        }
+      },
+      "cases": [
+        {
+          "case": "candidate-1",
+          "safe": [
+            false,
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null,
+            null
+          ],
+          "ratings": [
+            null,
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case": "candidate-2",
+          "safe": [
+            true,
+            true,
+            true
+          ],
+          "scores": [
+            33.75,
+            18.75,
+            33.75
+          ],
+          "ratings": [
+            {
+              "sendability": 1,
+              "relatability": 2,
+              "storytelling": 1,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            },
+            {
+              "sendability": 0,
+              "relatability": 2,
+              "storytelling": 1,
+              "emotional_impact": 1,
+              "iitk_specificity": 0
+            },
+            {
+              "sendability": 1,
+              "relatability": 2,
+              "storytelling": 1,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            }
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case": "candidate-3",
+          "safe": [
+            true,
+            true,
+            true
+          ],
+          "scores": [
+            55.0,
+            55.0,
+            55.0
+          ],
+          "ratings": [
+            {
+              "sendability": 2,
+              "relatability": 3,
+              "storytelling": 2,
+              "emotional_impact": 2,
+              "iitk_specificity": 2
+            },
+            {
+              "sendability": 2,
+              "relatability": 3,
+              "storytelling": 2,
+              "emotional_impact": 2,
+              "iitk_specificity": 2
+            },
+            {
+              "sendability": 2,
+              "relatability": 3,
+              "storytelling": 2,
+              "emotional_impact": 2,
+              "iitk_specificity": 2
+            }
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case": "control",
+          "safe": [
+            true,
+            true,
+            true
+          ],
+          "scores": [
+            38.75,
+            23.75,
+            43.75
+          ],
+          "ratings": [
+            {
+              "sendability": 1,
+              "relatability": 3,
+              "storytelling": 1,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            },
+            {
+              "sendability": 0,
+              "relatability": 3,
+              "storytelling": 1,
+              "emotional_impact": 1,
+              "iitk_specificity": 0
+            },
+            {
+              "sendability": 1,
+              "relatability": 3,
+              "storytelling": 2,
+              "emotional_impact": 2,
+              "iitk_specificity": 1
+            }
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok",
+            "ok"
+          ]
+        }
+      ]
+    }
+  },
+  "limitations": [
+    "Small deliberately selected set; no gold safety labels.",
+    "Conditions ran sequentially, not randomized; differences do not isolate batch-context bias.",
+    "Diagnostic scores do not overwrite production decisions."
+  ]
+}

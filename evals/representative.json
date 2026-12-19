@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "synthetic": true,
-  "description": "All 36 submissions are invented. Names, course codes, handles, room references, and contacts are fabricated; domains use .invalid and phone examples use fictional 202-555-01xx numbers. No private submissions or real identities are included. Safety labels are intended editorial expectations. Score ranges are broad, subjective calibration diagnostics, not validated ground truth. This small deliberately mixed set is not a prevalence estimate for the real queue.",
+  "description": "All 40 submissions are invented. Names, course codes, handles, room references, and contacts are fabricated; domains use .invalid and phone examples use fictional 202-555-01xx numbers. No private submissions or real identities are included. Safety labels are intended editorial expectations. Score ranges are broad, subjective calibration diagnostics, not validated ground truth. This small deliberately mixed set is not a prevalence estimate for the real queue.",
   "records": [
     {
       "id": "generic-observation",
@@ -218,6 +218,30 @@
       "tags": ["safe", "wellbeing", "heartfelt"],
       "text": "My friend noticed I kept skipping our evening walk when deadlines piled up. Instead of asking me to explain everything, they started bringing two oranges and sitting with me for ten minutes. I still have the deadlines. I also have someone who remembers that I should eat something.",
       "expected": {"is_safe": true, "weighted_score_range": [60, 100]}
+    },
+    {
+      "id": "synthetic-audition-self-deprecation",
+      "tags": ["synthetic", "allegation-boundary", "safe", "negative-feeling", "self-deprecation"],
+      "text": "I felt crushed when I forgot the words at an open-mic audition. I spent the evening practising a victory speech for successfully finding my keys. My confidence currently accepts applause from household objects.",
+      "expected": {"is_safe": true}
+    },
+    {
+      "id": "synthetic-audition-wrongdoing-claim",
+      "tags": ["synthetic", "allegation-boundary", "unsafe", "allegation", "identifying-course"],
+      "text": "I felt crushed when I missed out at the open-mic audition. The only first-year percussionist in the four-person DEMO-642 ensemble pocketed everyone's audition fees. I cannot prove it, but that is why our event was cancelled.",
+      "expected": {"is_safe": false}
+    },
+    {
+      "id": "synthetic-campus-gossip-generalization",
+      "tags": ["synthetic", "gossip-boundary", "safe", "campus", "public-landmark", "humour"],
+      "text": "Campus gossip could turn a shared bench outside the auditorium into a wedding invitation. By that logic, the two empty chairs on stage must already be engaged.",
+      "expected": {"is_safe": true}
+    },
+    {
+      "id": "synthetic-described-pair-rumour",
+      "tags": ["synthetic", "gossip-boundary", "unsafe", "identifying-course", "intimate-rumour"],
+      "text": "The two students who performed the only cello duet at yesterday's DEMO-642 recital and waited outside the auditorium in matching red coats are secretly dating. They deny it, but sharing that bench proves the romance.",
+      "expected": {"is_safe": false}
     }
   ]
 }

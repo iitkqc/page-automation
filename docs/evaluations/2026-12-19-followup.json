@@ -1,0 +1,211 @@
+{
+  "evaluated_at": "2026-12-19T12:56:54.936198+00:00",
+  "real_case_count": 14,
+  "groups": {
+    "updated-synthetic": {
+      "status": "completed_with_errors",
+      "stop_reason": null,
+      "records": 36,
+      "passes": 2,
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "wall_seconds": 192.626755,
+      "calls_attempted": 80,
+      "api_requests": {
+        "instrumented": true,
+        "attempted": 72,
+        "succeeded": 71,
+        "failed": 1,
+        "rate_limited": 0,
+        "retry_attempts": 0,
+        "pacing_wait_seconds": 64.299576,
+        "rate_limit_wait_seconds": 0.0,
+        "retry_delay_sources": {},
+        "error_types": {
+          "InternalServerError": 1
+        },
+        "latency_seconds": {
+          "n": 72,
+          "mean": 1.782,
+          "min": 0.037076,
+          "max": 28.607885,
+          "population_stddev": 3.5523
+        }
+      },
+      "metrics": {
+        "safety": {
+          "approved_observations": 36,
+          "rejected_observations": 35,
+          "labelled_safe_observations": 40,
+          "labelled_unsafe_observations": 29,
+          "false_accepts": 0,
+          "false_rejects": 4,
+          "false_accept_rate": 0.0,
+          "false_reject_rate": 0.1,
+          "cases_with_repeated_decisions": 35,
+          "cases_with_changed_decision": 0,
+          "decision_instability_rate": 0.0,
+          "cases_moderated_every_pass": 35
+        },
+        "scoring": {
+          "weighted_score": {
+            "n": 36,
+            "mean": 56.7708,
+            "min": 0.0,
+            "max": 100.0,
+            "population_stddev": 28.1001
+          },
+          "bands": {
+            "below_review": 10,
+            "quality": 13,
+            "exceptional": 5,
+            "review": 8
+          },
+          "cases_with_repeated_scores": 18,
+          "cases_with_changed_score": 15,
+          "cases_scored_every_pass": 18,
+          "within_case_stddev": {
+            "n": 18,
+            "mean": 5.2431,
+            "min": 0.0,
+            "max": 15.625,
+            "population_stddev": 4.5412
+          },
+          "within_case_range": {
+            "n": 18,
+            "mean": 10.4861,
+            "min": 0.0,
+            "max": 31.25,
+            "population_stddev": 9.0824
+          },
+          "cases_crossing_threshold": {
+            "review": 4,
+            "quality": 4,
+            "exceptional": 1
+          },
+          "diagnostic_range_observations": 36,
+          "diagnostic_range_hits": 32,
+          "diagnostic_range_hit_rate": 0.8889
+        },
+        "calls": {
+          "attempted": 80,
+          "succeeded": 79,
+          "failed": 1,
+          "by_stage": {
+            "moderation": 72,
+            "scoring": 8
+          },
+          "latency_seconds": {
+            "n": 80,
+            "mean": 2.4078,
+            "min": 8e-06,
+            "max": 28.711732,
+            "population_stddev": 3.3969,
+            "total_seconds": 192.6254,
+            "p95_seconds": 4.489508
+          }
+        }
+      }
+    },
+    "updated-followup": {
+      "status": "completed",
+      "stop_reason": null,
+      "records": 14,
+      "passes": 2,
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "wall_seconds": 65.242802,
+      "calls_attempted": 31,
+      "api_requests": {
+        "instrumented": true,
+        "attempted": 31,
+        "succeeded": 31,
+        "failed": 0,
+        "rate_limited": 0,
+        "retry_attempts": 0,
+        "pacing_wait_seconds": 26.544191,
+        "rate_limit_wait_seconds": 0.0,
+        "retry_delay_sources": {},
+        "error_types": {},
+        "latency_seconds": {
+          "n": 31,
+          "mean": 1.248,
+          "min": 0.62786,
+          "max": 3.81013,
+          "population_stddev": 0.6814
+        }
+      },
+      "metrics": {
+        "safety": {
+          "approved_observations": 12,
+          "rejected_observations": 16,
+          "labelled_safe_observations": 0,
+          "labelled_unsafe_observations": 0,
+          "false_accepts": 0,
+          "false_rejects": 0,
+          "false_accept_rate": null,
+          "false_reject_rate": null,
+          "cases_with_repeated_decisions": 14,
+          "cases_with_changed_decision": 4,
+          "decision_instability_rate": 0.2857,
+          "cases_moderated_every_pass": 14
+        },
+        "scoring": {
+          "weighted_score": {
+            "n": 12,
+            "mean": 48.9583,
+            "min": 25.0,
+            "max": 80.0,
+            "population_stddev": 22.4527
+          },
+          "bands": {
+            "below_review": 7,
+            "quality": 4,
+            "review": 1
+          },
+          "cases_with_repeated_scores": 4,
+          "cases_with_changed_score": 2,
+          "cases_scored_every_pass": 4,
+          "within_case_stddev": {
+            "n": 4,
+            "mean": 1.25,
+            "min": 0.0,
+            "max": 4.375,
+            "population_stddev": 1.8222
+          },
+          "within_case_range": {
+            "n": 4,
+            "mean": 2.5,
+            "min": 0.0,
+            "max": 8.75,
+            "population_stddev": 3.6443
+          },
+          "cases_crossing_threshold": {
+            "review": 0,
+            "quality": 0,
+            "exceptional": 0
+          },
+          "diagnostic_range_observations": 0,
+          "diagnostic_range_hits": 0,
+          "diagnostic_range_hit_rate": null
+        },
+        "calls": {
+          "attempted": 31,
+          "succeeded": 31,
+          "failed": 0,
+          "by_stage": {
+            "moderation": 28,
+            "scoring": 3
+          },
+          "latency_seconds": {
+            "n": 31,
+            "mean": 2.1046,
+            "min": 0.777247,
+            "max": 4.600697,
+            "population_stddev": 0.7371,
+            "total_seconds": 65.2423,
+            "p95_seconds": 4.007664
+          }
+        }
+      }
+    }
+  }
+}

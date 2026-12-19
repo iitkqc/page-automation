@@ -41,7 +41,7 @@ def select_regular(
     published_texts: list[tuple[int, str]] | None = None,
     unverified_content: dict[str, int] | None = None,
 ) -> Selection:
-    """Local exclusions use no model slots; cached review holds take no slots."""
+    """Local exclusions and retained review holds use no model slots."""
     published = published_content or {}
     unverified = unverified_content or {}
     history = list(published_texts or [])
@@ -54,6 +54,16 @@ def select_regular(
         number = post.row_num
         entry = entries[number]
         key = content_key(post.text)
+        content_changed = bool(entry.content_key and entry.content_key != key)
+        legacy_hold = (
+            not entry.decision and entry.score is not None and entry.score >= QUALITY_FLOOR
+        )
+        if (
+            entry.state == "review"
+            and (entry.decision in {"media_review", "failed_attempts"} or legacy_hold)
+            and not content_changed
+        ):
+            continue
         score = reviewer.cache.restore(post, entry.token) if entry.token else None
         if score is not None and entry.state == "review" and score.weighted_score >= REVIEW_FLOOR:
             continue
@@ -69,6 +79,7 @@ def select_regular(
             continue
         if entry.token and score is None:
             entry.token = ""
+        if content_changed:
             entry.attempts = 0
         candidates.append(post)
         entry.duplicate_of = 0

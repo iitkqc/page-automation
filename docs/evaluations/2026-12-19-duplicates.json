@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-19",
+  "source_rows": 4449,
+  "published_source_rows": 3141,
+  "unverified_source_rows": 106,
+  "repeated_content_groups": 91,
+  "variant_checks": 12988,
+  "selection_runs": 25976,
+  "normalization_variants_not_equivalent": 0,
+  "outcomes": {
+    "published:duplicate": 12564,
+    "unknown:publication_unverified": 420,
+    "unknown:too_short": 4
+  },
+  "moderation_calls": 0,
+  "submissions_sent_to_scoring": 0,
+  "eligible_copies": 0,
+  "wall_seconds": 4.465,
+  "limitations": [
+    "Read-only replay of a private source snapshot through the real selector; external APIs replaced.",
+    "Checks original text, case, whitespace and apostrophe variants with equivalent normalized keys.",
+    "Published source flags are historical metadata, not independent Instagram receipts.",
+    "Does not prove absence of semantic paraphrases or copies posted outside this pipeline."
+  ]
+}

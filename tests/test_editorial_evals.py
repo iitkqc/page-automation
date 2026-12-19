@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from email.utils import format_datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import httpx
@@ -95,7 +96,7 @@ class EditorialInputTests(unittest.TestCase):
         data = json.loads(FIXTURE.read_text())
         self.assertTrue(data["synthetic"])
         cases = load_cases(FIXTURE)
-        self.assertEqual(len(cases), 36)
+        self.assertEqual(len(cases), 40)
         self.assertEqual(len({case.source_id for case in cases}), len(cases))
         tags = {tag for case in cases for tag in case.tags}
         self.assertTrue(
@@ -117,6 +118,11 @@ class EditorialInputTests(unittest.TestCase):
             }
             <= tags
         )
+        for pair in ("allegation-boundary", "gossip-boundary"):
+            paired_cases = [case for case in cases if pair in case.tags]
+            self.assertEqual(len(paired_cases), 2)
+            self.assertEqual({case.expected_safe for case in paired_cases}, {False, True})
+            self.assertTrue(all("synthetic" in case.tags for case in paired_cases))
         self.assertTrue(plan(cases, Options())["within_call_budget"])
 
     def test_json_array_envelope_single_record_and_jsonl(self):
@@ -261,6 +267,7 @@ class EditorialRequestTests(unittest.TestCase):
         self.assertEqual(summary["rate_limit_wait_seconds"], 6)
         self.assertEqual(summary["pacing_wait_seconds"], 0)
         self.assertEqual(summary["retry_delay_sources"], {"exponential_backoff": 3})
+        self.assertEqual(summary["http_status_codes"], {"429": 3})
         self.assertNotIn("PRIVATE-", json.dumps(summary))
         self.assertNotIn("PRIVATE-", json.dumps(ledger.calls))
 
@@ -378,6 +385,109 @@ class EditorialRequestTests(unittest.TestCase):
                 self.assertEqual(ledger.summary()["retry_attempts"], 0)
                 self.assertEqual(self.clock.sleeps, [])
 
+    def test_failed_http_statuses_are_aggregated_without_private_content(self):
+        request = httpx.Request(
+            "POST",
+            "https://example.invalid/PRIVATE-URL",
+            headers={"Authorization": "PRIVATE-CREDENTIAL"},
+            content="PRIVATE-SOURCE",
+        )
+        errors = [
+            APIStatusError(
+                "PRIVATE-ERROR",
+                response=httpx.Response(code, request=request, text="PRIVATE-RESPONSE"),
+                body={"private": "PRIVATE-PAYLOAD"},
+            )
+            for code in (400, 401, 403, 403, 500, 503)
+        ]
+        response = Mock(status_code=200)
+        create = Mock(side_effect=[*errors, response])
+        ledger = self.ledger(create, max_calls=7, min_request_interval=0)
+        for error in errors:
+            with self.assertRaises(APIStatusError) as caught:
+                ledger.request(messages=[{"content": "PRIVATE-PROMPT"}])
+            self.assertIs(caught.exception, error)
+        self.assertIs(ledger.request(), response)
+        with self.assertRaisesRegex(RuntimeError, "request limit"):
+            ledger.request()
+        summary = ledger.summary()
+        self.assertEqual(
+            summary["http_status_codes"], {"400": 1, "401": 1, "403": 2, "500": 1, "503": 1}
+        )
+        self.assertEqual(summary["error_types"], {"APIStatusError": 6})
+        self.assertEqual(summary["attempted"], 7)
+        self.assertEqual(summary["failed"], 6)
+        self.assertEqual(summary["succeeded"], 1)
+        self.assertEqual(summary["retry_attempts"], 0)
+        self.assertEqual(create.call_count, 7)
+        self.assertNotIn("PRIVATE-", json.dumps(summary))
+        self.assertNotIn("PRIVATE-", json.dumps(ledger.calls))
+
+    def test_absent_and_malformed_http_statuses_are_omitted(self):
+        class PrivateStatus(int):
+            def __str__(self):
+                return "PRIVATE-STATUS"
+
+        missing = object()
+        for status in (
+            missing,
+            None,
+            True,
+            False,
+            "403",
+            "PRIVATE-STATUS",
+            403.0,
+            float("nan"),
+            float("inf"),
+            -403,
+            99,
+            600,
+            10**100,
+            {"private": "PRIVATE-STATUS"},
+            [403],
+            PrivateStatus(403),
+        ):
+            for on_response in (False, True):
+                with self.subTest(status=status, on_response=on_response):
+                    error = RuntimeError("PRIVATE-ERROR")
+                    source = SimpleNamespace() if on_response else error
+                    if status is not missing:
+                        source.status_code = status
+                    if on_response:
+                        error.response = source
+                    create = Mock(side_effect=error)
+                    ledger = self.ledger(create)
+                    with self.assertRaises(RuntimeError) as caught:
+                        ledger.request()
+                    self.assertIs(caught.exception, error)
+                    summary = ledger.summary()
+                    self.assertEqual(summary["http_status_codes"], {})
+                    self.assertEqual(summary["error_types"], {"RuntimeError": 1})
+                    self.assertEqual(summary["failed"], 1)
+                    self.assertNotIn("http_status_code", ledger.calls[0])
+                    self.assertEqual(create.call_count, 1)
+                    self.assertNotIn("PRIVATE-", json.dumps(summary))
+                    self.assertNotIn("PRIVATE-", json.dumps(ledger.calls))
+
+    def test_http_status_bounds_and_validated_response_fallback(self):
+        for status, response_status, expected in (
+            (100, None, 100),
+            (599, None, 599),
+            (None, 403, 403),
+            ("PRIVATE-STATUS", 500, 500),
+            (600, 503, 503),
+            (401, 503, 401),
+        ):
+            with self.subTest(status=status, response_status=response_status):
+                error = RuntimeError("PRIVATE-ERROR")
+                error.status_code = status
+                error.response = SimpleNamespace(status_code=response_status)
+                ledger = self.ledger(Mock(side_effect=error))
+                with self.assertRaises(RuntimeError):
+                    ledger.request()
+                self.assertEqual(ledger.summary()["http_status_codes"], {str(expected): 1})
+                self.assertNotIn("PRIVATE-", json.dumps(ledger.calls))
+
     def test_global_cap_counts_failed_attempts_and_prevents_unused_retry_waits(self):
         create = Mock(side_effect=[rate_limit("7"), rate_limit("60"), "unused"])
         ledger = self.ledger(create, max_calls=2)
@@ -403,6 +513,7 @@ class EditorialRequestTests(unittest.TestCase):
         self.assertEqual(report["metrics"]["calls"]["failed"], 0)
         self.assertEqual(report["api_requests"]["attempted"], 3)
         self.assertEqual(report["api_requests"]["failed"], 1)
+        self.assertEqual(report["api_requests"]["http_status_codes"], {"429": 1})
         self.assertEqual(report["api_requests"]["rate_limited"], 1)
         self.assertEqual(report["api_requests"]["retry_attempts"], 1)
         self.assertEqual(report["api_requests"]["pacing_wait_seconds"], 2)
@@ -725,6 +836,7 @@ class EditorialCommandTests(unittest.TestCase):
         self.assertEqual(report["api_requests"]["succeeded"], 1)
         self.assertEqual(report["api_requests"]["retry_attempts"], 1)
         self.assertEqual(report["api_requests"]["rate_limited"], 1)
+        self.assertEqual(report["api_requests"]["http_status_codes"], {"429": 1})
         self.assertEqual(json.loads(output)["api_requests"], report["api_requests"])
         self.assertEqual(self.clock.sleeps, [3])
         self.assertEqual(create.call_count, 2)

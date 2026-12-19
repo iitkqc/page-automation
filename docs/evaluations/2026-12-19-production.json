@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-19",
+  "production_revision": "83503f3a1f899bb15e3cfeda45888db19f15bbb1",
+  "ci": {
+    "run_id": 50489910143,
+    "conclusion": "success",
+    "tests": 248,
+    "skipped": 0,
+    "lint": "passed",
+    "formatting": "passed"
+  },
+  "first_live_run": {
+    "run_id": 50490811674,
+    "conclusion": "success",
+    "feed_publications": 0,
+    "counter_delta": 0,
+    "new_recent_feed_media": 0,
+    "candidate_decision": "low_score",
+    "candidate_score": 33.75,
+    "publication_attempts": 0
+  },
+  "live_publication_verified": false,
+  "limitation": "No eligible candidate reached the publishing adapter in this run; successful CI and a green run do not establish a new live publication.",
+  "repeat_live_run": {
+    "run_id": 50493216123,
+    "conclusion": "success",
+    "feed_publications": 0,
+    "log": "No pending submissions.",
+    "pending_count": 0,
+    "counter_delta": 0,
+    "new_recent_feed_media": 0,
+    "verified_receipt_count": 0,
+    "readback_run_id": 50493305430
+  }
+}

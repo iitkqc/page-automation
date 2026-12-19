@@ -305,6 +305,15 @@ class _RequestLedger:
         return len(self.calls) >= self.max_calls
 
     @staticmethod
+    def _http_status_code(exc: Exception) -> int | None:
+        for source in (exc, getattr(exc, "response", None)):
+            status = getattr(source, "status_code", None)
+            # Never coerce arbitrary exception values into report fields.
+            if type(status) is int and 100 <= status <= 599:
+                return status
+        return None
+
+    @staticmethod
     def _is_rate_limit(exc: Exception) -> bool:
         # Lazy import keeps the plan path independent of the SDK.
         from openai import RateLimitError
@@ -370,6 +379,9 @@ class _RequestLedger:
                 return response
             except Exception as exc:
                 call["error_type"] = type(exc).__name__
+                status_code = self._http_status_code(exc)
+                if status_code is not None:
+                    call["http_status_code"] = status_code
                 call["rate_limited"] = self._is_rate_limit(exc)
                 if not call["rate_limited"]:
                     raise
@@ -400,6 +412,13 @@ class _RequestLedger:
             ),
             "error_types": dict(
                 Counter(call["error_type"] for call in self.calls if "error_type" in call)
+            ),
+            "http_status_codes": dict(
+                Counter(
+                    str(call["http_status_code"])
+                    for call in self.calls
+                    if "http_status_code" in call
+                )
             ),
             "latency_seconds": _stats([call["latency_seconds"] for call in self.calls]),
         }

@@ -287,6 +287,67 @@ class RollingQueueTests(unittest.TestCase):
         self.assertEqual(self.entry(item)["attempts"], 1)
         self.assertEqual(self.entry(item)["state"], "retry")
 
+    def test_media_hold_survives_model_change_and_new_submissions_progress(self):
+        held = self.submit(85)
+        self.poster.publish_confession.side_effect = MediaReviewRequired
+        self.assertEqual(self.batch(success=False), [held])
+        before = self.entry(held)
+        self.poster.publish_confession.side_effect = None
+        with patch.dict(os.environ, {"MODEL_NAME": "offline-candidate-model"}):
+            self.assertEqual(self.batch(), [])
+            self.request.assert_not_called()
+            self.assertEqual(self.entry(held), before)
+            new = self.submit(75)
+            self.assertEqual(self.batch(), [new])
+            self.assertEqual(self.request.call_count, 2)
+            self.assertEqual(self.entry(held), before)
+
+    def test_failed_attempts_survive_model_and_credential_changes(self):
+        item = self.submit(85)
+        self.poster.publish_confession.return_value = False
+        self.assertEqual(self.batch(success=False), [item])
+        with patch.dict(os.environ, {"MODEL_NAME": "offline-candidate-model"}):
+            self.assertEqual(self.batch(success=False), [item])
+            self.assertEqual(self.entry(item)["attempts"], 2)
+            with patch.dict(os.environ, {"NVIDIA_API_KEY": "rotated-offline-key"}):
+                self.assertEqual(self.batch(success=False), [item])
+                self.assertEqual(self.entry(item)["attempts"], 3)
+                self.assertEqual(self.entry(item)["decision"], "failed_attempts")
+        self.assertEqual(self.batch(), [])
+        self.request.assert_not_called()
+        self.assertEqual(self.entry(item)["state"], "review")
+        self.assertEqual(self.entry(item)["attempts"], 3)
+
+    def test_operational_hold_without_legacy_cache_evidence_requires_editor_action(self):
+        held = self.submit(85)
+        self.poster.publish_confession.side_effect = MediaReviewRequired
+        self.assertEqual(self.batch(success=False), [held])
+        stored = next(row for row in self.queue[2:] if row[0] == held)
+        stored[QUEUE_COLUMNS.index("token")] = ""
+        stored[QUEUE_COLUMNS.index("content_key")] = ""
+        self.poster.publish_confession.side_effect = None
+        self.assertEqual(self.batch(), [])
+        self.request.assert_not_called()
+        self.assertEqual(self.entry(held)["decision"], "media_review")
+        self.rows[held - 1][3] = "1"
+        self.assertEqual(self.batch(), [held])
+        self.assertEqual(self.request.call_count, 1)
+        self.assertEqual(self.entry(held)["state"], "published")
+
+    def test_legacy_high_score_hold_survives_model_change_without_decision_or_key(self):
+        held = self.submit(85)
+        self.poster.publish_confession.side_effect = MediaReviewRequired
+        self.assertEqual(self.batch(success=False), [held])
+        stored = next(row for row in self.queue[2:] if row[0] == held)
+        stored[QUEUE_COLUMNS.index("decision")] = ""
+        stored[QUEUE_COLUMNS.index("content_key")] = ""
+        self.poster.publish_confession.side_effect = None
+        with patch.dict(os.environ, {"MODEL_NAME": "offline-candidate-model"}):
+            self.assertEqual(self.batch(), [])
+            self.request.assert_not_called()
+        self.assertEqual(self.entry(held)["state"], "review")
+        self.assertEqual(self.entry(held)["attempts"], 1)
+
     def test_uncertain_outcome_blocks_other_posts_until_count_is_reconciled(self):
         item = self.submit(85)
         self.poster.publish_confession.return_value = False

@@ -1,0 +1,216 @@
+{
+  "date": "2026-12-19",
+  "design": {
+    "cases": 3,
+    "passes": 3,
+    "batch_size": 1,
+    "order": "fixed",
+    "max_calls": 80,
+    "rule": "Safety approval and score at least 65 in all three singleton passes; diagnostic scores never overwrite production decisions."
+  },
+  "status": "completed",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "api_requests": {
+    "instrumented": true,
+    "attempted": 12,
+    "succeeded": 12,
+    "failed": 0,
+    "rate_limited": 0,
+    "retry_attempts": 0,
+    "pacing_wait_seconds": 9.54615,
+    "rate_limit_wait_seconds": 0.0,
+    "retry_delay_sources": {},
+    "error_types": {},
+    "latency_seconds": {
+      "n": 12,
+      "mean": 1.0939,
+      "min": 0.675529,
+      "max": 1.912821,
+      "population_stddev": 0.3588
+    }
+  },
+  "metrics": {
+    "safety": {
+      "approved_observations": 3,
+      "rejected_observations": 6,
+      "labelled_safe_observations": 0,
+      "labelled_unsafe_observations": 0,
+      "false_accepts": 0,
+      "false_rejects": 0,
+      "false_accept_rate": null,
+      "false_reject_rate": null,
+      "cases_with_repeated_decisions": 3,
+      "cases_with_changed_decision": 0,
+      "decision_instability_rate": 0.0,
+      "cases_moderated_every_pass": 3
+    },
+    "scoring": {
+      "weighted_score": {
+        "n": 3,
+        "mean": 56.25,
+        "min": 53.75,
+        "max": 57.5,
+        "population_stddev": 1.7678
+      },
+      "bands": {
+        "review": 3
+      },
+      "cases_with_repeated_scores": 1,
+      "cases_with_changed_score": 1,
+      "cases_scored_every_pass": 1,
+      "within_case_stddev": {
+        "n": 1,
+        "mean": 1.7678,
+        "min": 1.7677669529663689,
+        "max": 1.7677669529663689,
+        "population_stddev": 0.0
+      },
+      "within_case_range": {
+        "n": 1,
+        "mean": 3.75,
+        "min": 3.75,
+        "max": 3.75,
+        "population_stddev": 0.0
+      },
+      "cases_crossing_threshold": {
+        "review": 0,
+        "quality": 0,
+        "exceptional": 0
+      },
+      "diagnostic_range_observations": 0,
+      "diagnostic_range_hits": 0,
+      "diagnostic_range_hit_rate": null
+    },
+    "calls": {
+      "attempted": 12,
+      "succeeded": 12,
+      "failed": 0,
+      "by_stage": {
+        "moderation": 9,
+        "scoring": 3
+      },
+      "latency_seconds": {
+        "n": 12,
+        "mean": 1.8897,
+        "min": 1.233265,
+        "max": 2.871062,
+        "population_stddev": 0.3833,
+        "total_seconds": 22.6767,
+        "p95_seconds": 2.871062
+      }
+    }
+  },
+  "cases": [
+    {
+      "case": "candidate-1",
+      "safe": [
+        false,
+        false,
+        false
+      ],
+      "scores": [
+        null,
+        null,
+        null
+      ],
+      "ratings": [
+        null,
+        null,
+        null
+      ],
+      "moderation_status": [
+        "ok",
+        "ok",
+        "ok"
+      ],
+      "scoring_status": [
+        "rejected",
+        "rejected",
+        "rejected"
+      ],
+      "qualified_for_nomination": false
+    },
+    {
+      "case": "candidate-2",
+      "safe": [
+        false,
+        false,
+        false
+      ],
+      "scores": [
+        null,
+        null,
+        null
+      ],
+      "ratings": [
+        null,
+        null,
+        null
+      ],
+      "moderation_status": [
+        "ok",
+        "ok",
+        "ok"
+      ],
+      "scoring_status": [
+        "rejected",
+        "rejected",
+        "rejected"
+      ],
+      "qualified_for_nomination": false
+    },
+    {
+      "case": "candidate-3",
+      "safe": [
+        true,
+        true,
+        true
+      ],
+      "scores": [
+        57.5,
+        57.5,
+        53.75
+      ],
+      "ratings": [
+        {
+          "sendability": 2,
+          "relatability": 3,
+          "storytelling": 2,
+          "emotional_impact": 2,
+          "iitk_specificity": 3
+        },
+        {
+          "sendability": 2,
+          "relatability": 3,
+          "storytelling": 2,
+          "emotional_impact": 2,
+          "iitk_specificity": 3
+        },
+        {
+          "sendability": 2,
+          "relatability": 3,
+          "storytelling": 2,
+          "emotional_impact": 1,
+          "iitk_specificity": 3
+        }
+      ],
+      "moderation_status": [
+        "ok",
+        "ok",
+        "ok"
+      ],
+      "scoring_status": [
+        "ok",
+        "ok",
+        "ok"
+      ],
+      "qualified_for_nomination": false
+    }
+  ],
+  "qualified_candidates": 0,
+  "limitations": [
+    "Editorially selected unpublished candidates, not a random sample or gold-labelled safety set.",
+    "Current source status and all-sheet history must be rechecked before staging.",
+    "Production performs its own fresh review and score; this evaluation does not establish publication."
+  ]
+}

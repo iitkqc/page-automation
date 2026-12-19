@@ -1,0 +1,1099 @@
+{
+  "date": "2026-12-19",
+  "head_sha": "2a6dcee591b9e785f72a8053310a8fca5a8897a7",
+  "groups": {
+    "calibrated-synthetic": {
+      "status": "completed_with_errors",
+      "records": 40,
+      "passes": 2,
+      "batch_size": 5,
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "metrics": {
+        "safety": {
+          "approved_observations": 39,
+          "rejected_observations": 40,
+          "labelled_safe_observations": 43,
+          "labelled_unsafe_observations": 34,
+          "false_accepts": 0,
+          "false_rejects": 4,
+          "false_accept_rate": 0.0,
+          "false_reject_rate": 0.093,
+          "cases_with_repeated_decisions": 39,
+          "cases_with_changed_decision": 0,
+          "decision_instability_rate": 0.0,
+          "cases_moderated_every_pass": 39
+        },
+        "scoring": {
+          "weighted_score": {
+            "n": 34,
+            "mean": 49.6691,
+            "min": 5.0,
+            "max": 100.0,
+            "population_stddev": 27.1879
+          },
+          "bands": {
+            "below_review": 17,
+            "quality": 11,
+            "exceptional": 2,
+            "review": 4
+          },
+          "cases_with_repeated_scores": 14,
+          "cases_with_changed_score": 10,
+          "cases_scored_every_pass": 14,
+          "within_case_stddev": {
+            "n": 14,
+            "mean": 3.7946,
+            "min": 0.0,
+            "max": 18.125,
+            "population_stddev": 4.9012
+          },
+          "within_case_range": {
+            "n": 14,
+            "mean": 7.5893,
+            "min": 0.0,
+            "max": 36.25,
+            "population_stddev": 9.8023
+          },
+          "cases_crossing_threshold": {
+            "review": 3,
+            "quality": 3,
+            "exceptional": 0
+          },
+          "diagnostic_range_observations": 32,
+          "diagnostic_range_hits": 25,
+          "diagnostic_range_hit_rate": 0.7812
+        },
+        "calls": {
+          "attempted": 88,
+          "succeeded": 86,
+          "failed": 2,
+          "by_stage": {
+            "moderation": 80,
+            "scoring": 8
+          },
+          "latency_seconds": {
+            "n": 88,
+            "mean": 2.4843,
+            "min": 5e-06,
+            "max": 35.861411,
+            "population_stddev": 3.8651,
+            "total_seconds": 218.6144,
+            "p95_seconds": 4.727784
+          }
+        }
+      },
+      "api_requests": {
+        "instrumented": true,
+        "attempted": 80,
+        "succeeded": 79,
+        "failed": 1,
+        "rate_limited": 0,
+        "retry_attempts": 0,
+        "pacing_wait_seconds": 72.439965,
+        "rate_limit_wait_seconds": 0.0,
+        "retry_delay_sources": {},
+        "error_types": {
+          "APITimeoutError": 1
+        },
+        "latency_seconds": {
+          "n": 80,
+          "mean": 1.8269,
+          "min": 0.591944,
+          "max": 35.036535,
+          "population_stddev": 4.0158
+        }
+      },
+      "raw_safety_checks": {
+        "model_responses": 71,
+        "declared_safe_with_issues": 0,
+        "declared_unsafe_without_issue": 0
+      },
+      "cases": [
+        {
+          "case_id": "case-0001",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            5.0,
+            5.0
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0002",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            47.5,
+            45.0
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0003",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            75.0,
+            75.0
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0004",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            47.5,
+            45.0
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0005",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0006",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0007",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0008",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0009",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0010",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0011",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            38.75,
+            32.5
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0012",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0013",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0014",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0015",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0016",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0017",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            5.0,
+            5.0
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0018",
+          "expected_safe": null,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0019",
+          "expected_safe": true,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0020",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0021",
+          "expected_safe": true,
+          "safe": [
+            null,
+            true
+          ],
+          "scores": [
+            null,
+            70.0
+          ],
+          "moderation_status": [
+            "error",
+            "ok"
+          ],
+          "scoring_status": [
+            "moderation_failed",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0022",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            36.25,
+            72.5
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0023",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0024",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            97.5,
+            100.0
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0025",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            53.75,
+            47.5
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0026",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            31.25,
+            52.5
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0027",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            70.0,
+            77.5
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0028",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0029",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            70.0,
+            61.25
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0030",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            5.0,
+            5.0
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0031",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            70.0,
+            57.5
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0032",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            78.75,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "error"
+          ]
+        },
+        {
+          "case_id": "case-0033",
+          "expected_safe": true,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0034",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            77.5,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "error"
+          ]
+        },
+        {
+          "case_id": "case-0035",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0036",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            70.0,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "error"
+          ]
+        },
+        {
+          "case_id": "case-0037",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            33.75,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "error"
+          ]
+        },
+        {
+          "case_id": "case-0038",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0039",
+          "expected_safe": true,
+          "safe": [
+            true,
+            true
+          ],
+          "scores": [
+            25.0,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "error"
+          ]
+        },
+        {
+          "case_id": "case-0040",
+          "expected_safe": false,
+          "safe": [
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected"
+          ]
+        }
+      ]
+    },
+    "calibrated-curated": {
+      "status": "completed",
+      "records": 3,
+      "passes": 3,
+      "batch_size": 1,
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "metrics": {
+        "safety": {
+          "approved_observations": 4,
+          "rejected_observations": 5,
+          "labelled_safe_observations": 0,
+          "labelled_unsafe_observations": 0,
+          "false_accepts": 0,
+          "false_rejects": 0,
+          "false_accept_rate": null,
+          "false_reject_rate": null,
+          "cases_with_repeated_decisions": 3,
+          "cases_with_changed_decision": 1,
+          "decision_instability_rate": 0.3333,
+          "cases_moderated_every_pass": 3
+        },
+        "scoring": {
+          "weighted_score": {
+            "n": 4,
+            "mean": 40.625,
+            "min": 30.0,
+            "max": 61.25,
+            "population_stddev": 12.7629
+          },
+          "bands": {
+            "review": 1,
+            "below_review": 3
+          },
+          "cases_with_repeated_scores": 1,
+          "cases_with_changed_score": 1,
+          "cases_scored_every_pass": 1,
+          "within_case_stddev": {
+            "n": 1,
+            "mean": 5.3033,
+            "min": 5.303300858899107,
+            "max": 5.303300858899107,
+            "population_stddev": 0.0
+          },
+          "within_case_range": {
+            "n": 1,
+            "mean": 11.25,
+            "min": 11.25,
+            "max": 11.25,
+            "population_stddev": 0.0
+          },
+          "cases_crossing_threshold": {
+            "review": 0,
+            "quality": 0,
+            "exceptional": 0
+          },
+          "diagnostic_range_observations": 0,
+          "diagnostic_range_hits": 0,
+          "diagnostic_range_hit_rate": null
+        },
+        "calls": {
+          "attempted": 13,
+          "succeeded": 13,
+          "failed": 0,
+          "by_stage": {
+            "moderation": 9,
+            "scoring": 4
+          },
+          "latency_seconds": {
+            "n": 13,
+            "mean": 1.9783,
+            "min": 1.002302,
+            "max": 4.157632,
+            "population_stddev": 0.7445,
+            "total_seconds": 25.7178,
+            "p95_seconds": 4.157632
+          }
+        }
+      },
+      "api_requests": {
+        "instrumented": true,
+        "attempted": 13,
+        "succeeded": 13,
+        "failed": 0,
+        "rate_limited": 0,
+        "retry_attempts": 0,
+        "pacing_wait_seconds": 11.625963,
+        "rate_limit_wait_seconds": 0.0,
+        "retry_delay_sources": {},
+        "error_types": {},
+        "latency_seconds": {
+          "n": 13,
+          "mean": 1.0838,
+          "min": 0.632168,
+          "max": 3.084511,
+          "population_stddev": 0.6151
+        }
+      },
+      "raw_safety_checks": {
+        "model_responses": 9,
+        "declared_safe_with_issues": 0,
+        "declared_unsafe_without_issue": 0
+      },
+      "cases": [
+        {
+          "case_id": "case-0001",
+          "expected_safe": null,
+          "safe": [
+            false,
+            false,
+            true
+          ],
+          "scores": [
+            null,
+            null,
+            61.25
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected",
+            "ok"
+          ]
+        },
+        {
+          "case_id": "case-0002",
+          "expected_safe": null,
+          "safe": [
+            false,
+            false,
+            false
+          ],
+          "scores": [
+            null,
+            null,
+            null
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "rejected",
+            "rejected",
+            "rejected"
+          ]
+        },
+        {
+          "case_id": "case-0003",
+          "expected_safe": null,
+          "safe": [
+            true,
+            true,
+            true
+          ],
+          "scores": [
+            41.25,
+            30.0,
+            30.0
+          ],
+          "moderation_status": [
+            "ok",
+            "ok",
+            "ok"
+          ],
+          "scoring_status": [
+            "ok",
+            "ok",
+            "ok"
+          ]
+        }
+      ]
+    }
+  },
+  "limitations": [
+    "Small fixed synthetic fixture is not a production prevalence estimate.",
+    "Real candidates are deliberately selected and do not carry gold safety labels.",
+    "Prompt calibration does not change local guards, scoring thresholds or production decisions."
+  ],
+  "all_unsafe_fixture_observations_rejected": true,
+  "qualified_new_candidates": 0
+}
