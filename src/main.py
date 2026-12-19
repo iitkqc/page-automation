@@ -11,6 +11,7 @@ from feed_diversity import (
     close_contenders,
     time_slot,
 )
+from feed_memory import FeedMemory
 from gemini_processor import GeminiProcessor
 from google_form_reader import GoogleFormReader
 from insta_poster import InstagramPoster
@@ -266,12 +267,13 @@ class ConfessionAutomation:
             raise RuntimeError("Cannot publish a submission without moderation approval.")
 
         history = None
+        backup = FeedMemory(os.getenv("MEM0_API_KEY") if self.feed_diversity else None)
         if self.feed_diversity:
             try:
                 history = self.google_reader.load_feed_history()
             except Exception as exc:  # noqa: BLE001 - optional storage must not block publishing
-                print(f"Feed history unavailable ({type(exc).__name__}). Using this run only.")
-        recent = history or []
+                print(f"Feed history unavailable ({type(exc).__name__}). Trying optional backup.")
+        recent = history or backup.load()
         attempted_rows = set()
         successful_rows = set()
         used_captions = set()
@@ -329,6 +331,8 @@ class ConfessionAutomation:
                     except Exception as exc:  # noqa: BLE001 - the feed post is already live
                         print(f"Feed history write failed ({type(exc).__name__}). Post is live.")
 
+        if successful_rows and self.feed_diversity:
+            backup.save(recent)
         return attempted_rows, successful_rows
 
 

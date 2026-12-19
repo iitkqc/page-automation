@@ -73,6 +73,10 @@ Write `1` in the `Post` column to give a submission priority. Approved priority 
 
 The first successful feed post creates a separate `QC feed history` tab. Leave it to the runner. It stores only a version marker and up to three categories. Set the Actions **variable** `ENABLE_FEED_DIVERSITY` to `false` for the original score order without history access.
 
+### Optional Mem0 backup
+
+Add `MEM0_API_KEY` as an Actions secret for the QC project to back up the last three feed topics. When the history tab is unavailable, QC tries this snapshot, then continues with current-run successes. Missing credentials, exhausted quota and timeouts leave publishing enabled. No personal memories, captions or confessions go to Mem0. See the [decision log](docs/decisions.md#2026-12-19--optional-mem0-recovery-for-feed-topics).
+
 ## File Structure
 ```
 src/

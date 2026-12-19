@@ -23,7 +23,7 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 
 Before each regular attempt the [local selector](src/feed_diversity.py) starts with the best remaining positive score. Exact ties and strong alternatives (at least 75 and at most five points behind) may change order. A different topic from the last feed success comes first within that group. The preceding two topics have smaller penalties. Morning humour, lunch discussions and evening stories get a slight preference based on the actual IST time. The three scheduled opportunities stay the same.
 
-Only successful automation posts, including priority picks, enter the three-topic history. The runner creates a separate `QC feed history` worksheet automatically. If the sheet is unavailable or unfamiliar, it relies on current-run successes. A failed publication still uses one attempt. A blank row behind a processed row may require a manual priority flag to be picked up again. Verify that the post is absent before retrying.
+Only successful automation posts, including priority picks, enter the three-topic history. The runner creates a separate `QC feed history` worksheet automatically. If that tab is unavailable, empty or unfamiliar, it tries the optional Mem0 topic backup, then relies on current-run successes. The main form and token still come from Sheets. A failed publication still uses one attempt. A blank row behind a processed row may require a manual priority flag to be picked up again. Verify that the post is absent before retrying.
 
 The [decision log](docs/decisions.md) records exact rules, sources and checks. Set `ENABLE_FEED_DIVERSITY=false` locally or the corresponding Actions repository variable to restore base ranking.
 
