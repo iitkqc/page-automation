@@ -9,14 +9,14 @@ An automated pipeline for processing, moderating, and posting confessions to the
 This project automates the process of:
 1. Fetching confessions from Google Sheets
 2. Moderating each submission and ranking approved stories with NVIDIA Nemotron
-3. Generating creative captions and summaries
+3. Adding a short caption when it gives the story a fresh angle
 4. Scheduling posts to Instagram using the Graph API
 
 ## Features
 
 - 🔄 Automated confession processing pipeline
 - 🤖 Separate safety checks and weighted confession ranking
-- 📝 Smart caption generation
+- 📝 Optional English, Hindi or Hinglish captions with no automatic hashtags or admin replies
 - 📅 Automated Instagram post scheduling
 - ✅ Duplicate prevention system
 - 📊 Google Sheets integration for confession management
@@ -71,6 +71,7 @@ Write `1` in the `Post` column to give a submission priority. Approved priority 
 src/
 ├── gemini_processor.py      # NVIDIA moderation and ranking client
 ├── selection_prompt.py      # Scoring criteria and examples
+├── captions.py              # Optional caption guidance and filtering
 ├── model.py                 # Validated responses and weighted totals
 ├── google_form_reader.py    # GoogleFormReader class
 ├── insta_poster.py         # InstagramPoster + ConfessionImageGenerator classes

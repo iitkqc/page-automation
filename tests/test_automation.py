@@ -33,8 +33,7 @@ def moderation(number, safe=True):
         "rejection_reason": "" if safe else "Unsafe",
         "sentiment": "Positive",
         "category": "wing_nostalgia",
-        "summary_caption": f"Caption {number}" if safe else "",
-        "admin_reply": f"Reply {number}" if safe else "",
+        "caption": f"Tutorial {number} ended at the chai stall." if safe else "",
         "story_share_candidate": bool(safe and number == 13),
         "story_review_reason": "",
     }
@@ -115,8 +114,8 @@ class AutomationTests(unittest.TestCase):
             [call(rows[0]), call(self.regular[3])],
         )
         winner = self.regular[3]
-        self.assertEqual(winner.summary_caption, "Caption 13")
-        self.assertEqual(winner.sigma_reply, "Reply 13")
+        self.assertEqual(rows[0].caption, "Tutorial 20 ended at the chai stall.")
+        self.assertEqual(winner.caption, "Tutorial 13 ended at the chai stall.")
         self.assertTrue(winner.story_share_candidate)
         self.sheet.mark_confession_as_processed.assert_any_call(20, 1, clear_manual_post=True)
         self.sheet.mark_confession_as_processed.assert_any_call(13, 1, clear_manual_post=False)
@@ -130,6 +129,47 @@ class AutomationTests(unittest.TestCase):
         )
         self.assertEqual(self.sheet.increment_count.call_count, 2)
 
+    def test_caption_is_optional_even_on_a_priority_post(self):
+        for value in (
+            None,
+            "",
+            "   ",
+            "Admin reply: So relatable!",
+            "Chai time #jee",
+            "sharing chai after the last tutorial. 😭",
+        ):
+            with self.subTest(caption=value):
+                post = row(20, manual=True)
+                self.poster.schedule_instagram_post.reset_mock()
+                self.run_batch([post], {**moderation(20), "caption": value})
+                self.assertEqual(post.caption, "")
+                self.assertTrue(post.moderation_passed)
+                self.poster.schedule_instagram_post.assert_called_once_with(post)
+
+    def test_missing_caption_does_not_block_an_approved_batch(self):
+        reviews = [moderation(c.row_num) for c in self.regular]
+        del reviews[1]["caption"]
+        self.run_batch(self.regular, *reviews, scores(2, 4, 1, 3, 2))
+        self.assertEqual(self.regular[1].caption, "")
+        self.assertEqual(self.regular[3].caption, "Tutorial 13 ended at the chai stall.")
+        self.assertEqual(self.poster.schedule_instagram_post.call_count, 2)
+        self.assertEqual(self.create.call_count, 6)
+
+    def test_same_line_only_appears_once_across_priority_and_ranked_posts(self):
+        priority = row(20, manual=True)
+        reviews = [moderation(c.row_num) for c in self.regular]
+        reviews[1]["caption"] = "The REAL tutorial starts over chai! 😂"
+        self.run_batch(
+            [priority, *self.regular],
+            {**moderation(20), "caption": "The real tutorial starts over chai."},
+            *reviews,
+            scores(2, 4, 1, 3, 2),
+        )
+        self.assertEqual(priority.caption, "The real tutorial starts over chai.")
+        self.assertEqual(self.regular[1].caption, "")
+        self.assertEqual(self.poster.schedule_instagram_post.call_count, 2)
+        self.assertEqual(self.create.call_count, 7)
+
     def test_empty_or_underfilled_regular_queue(self):
         for rows in ([], self.regular[:4]):
             with self.subTest(count=len(rows)):
@@ -138,7 +178,10 @@ class AutomationTests(unittest.TestCase):
                 self.assert_no_publication_or_writes()
 
     def test_all_unsafe_skips_ranking(self):
-        self.run_batch(self.regular, *(moderation(c.row_num, False) for c in self.regular))
+        reviews = [moderation(c.row_num, False) for c in self.regular]
+        reviews[0]["caption"] = "A caption cannot rescue an unsafe confession."
+        self.run_batch(self.regular, *reviews)
+        self.assertTrue(all(not c.caption for c in self.regular))
         self.assertEqual(self.create.call_count, 5)
         self.poster.schedule_instagram_post.assert_not_called()
         self.poster.share_text_story.assert_not_called()

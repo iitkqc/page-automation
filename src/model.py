@@ -9,10 +9,9 @@ class Confession:
     timestamp: str
     row_num: int
     text: str
-    summary_caption: str | None = None
+    caption: str = ""
     sentiment: str | None = None
     category: str | None = None
-    sigma_reply: str | None = None
     pinned_comments: dict[str, str] | None = None
     count: int | None = None
     story_share_candidate: bool = False
@@ -34,10 +33,9 @@ class ModerationResponse(ModelResponse):
     rejection_reason: str
     sentiment: str
     category: str
-    summary_caption: str
     story_share_candidate: bool
     story_review_reason: str
-    admin_reply: str = ""
+    caption: str | None = None
 
     @model_validator(mode="after")
     def check_approval(self) -> Self:

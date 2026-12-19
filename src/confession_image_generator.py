@@ -6,7 +6,6 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from content_taxonomy import (
     get_category_display_name,
-    get_category_footer,
     get_category_intro_fallback,
     get_category_series_label,
     normalize_category,
@@ -266,18 +265,8 @@ class ConfessionImageGenerator:
     def get_series_label(self) -> str:
         return get_category_series_label(self.confession.category).upper()
 
-    def clean_caption_text(self) -> str:
-        caption = self.confession.summary_caption or ""
-        without_hashtags = re.sub(r"#\w+", "", caption)
-        cleaned = re.sub(r"\s+", " ", without_hashtags).strip(" .,-")
-        return cleaned
-
     def build_intro_text(self) -> str:
-        caption_text = self.clean_caption_text()
-        if caption_text:
-            intro_text = re.split(r"(?<=[.!?])\s+", caption_text)[0]
-        else:
-            intro_text = re.split(r"(?<=[.!?])\s+", self.confession.text.strip())[0]
+        intro_text = re.split(r"(?<=[.!?])\s+", self.confession.text.strip())[0]
 
         intro_text = intro_text.strip().strip('"')
         if len(intro_text) > 96:

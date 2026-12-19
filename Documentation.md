@@ -19,9 +19,19 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 3. The model returns five integers from 0 to 4 per entry. [Python](src/model.py) multiplies each by its percentage weight, adds the results and divides by four. For example, `[4, 3, 4, 3, 4]` earns `91.25/100`. Higher sendability breaks ties, then input order. All-zero entries cannot fill a spare slot. The runner logs the winning ratings without including submission text in the score log.
 4. Missing, duplicate or invalid ratings and ambiguous approvals stop publication and leave the batch pending. If all selected posts fail, the batch stays pending. After a completed selection with no winners, regular rows get `Status = 0` so the same five cannot block newer submissions.
 
+### Optional captions
+
+The existing safety call can suggest one line in the writer’s language. The [caption guide](src/captions.py) asks for a specific observation and defaults to silence when the ending already works or the writer is vulnerable. The ranking model sees only the original submissions and their temporary IDs.
+
+For example, a student who finds their missing cycle outside another lecture hall might get “Cycle ki bhi class thi kya?” A student who still carries a spare pen for a friend who graduated can let that last detail speak for itself.
+
+The runner drops lines over 14 words or 100 characters, hashtags, admin labels, copied passages and common engagement prompts. It skips a caption already used on another successful post in the same run. An approved confession can still go out without a caption. Only the Reel or the carousel parent gets the line. The original confession stays on the media.
+
 ### Checking quality
 
 Run offline tests with `PYTHONPATH=src uv run --frozen python -m unittest discover -s tests -v`. They simulate the model, Sheets and Instagram.
+
+The live check below prints the suggested caption or a blank marker for each approved synthetic example. Read each against its submission. A good line adds something that would make little sense on a different post.
 
 For an optional live check with an exported `NVIDIA_API_KEY`, run `PYTHONPATH=src uv run --frozen python tests/check_model.py`. This uses six synthetic moderation requests and two scoring requests in opposite orders. It has no publishing path. Check for shifts in the same story's English and Hindi ratings and changes when the order reverses. [Model judges can favor position and length](https://arxiv.org/abs/2306.05685), and Hindi is absent from [Nemotron's listed supported languages](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b/modelcard).
 

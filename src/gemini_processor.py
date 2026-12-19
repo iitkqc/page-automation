@@ -3,6 +3,7 @@ import os
 
 from openai import OpenAI, OpenAIError
 
+from captions import CAPTION_GUIDE, clean_caption
 from content_taxonomy import IITK_CONTENT_CATEGORIES, normalize_category
 from model import (
     Confession,
@@ -44,19 +45,18 @@ Return ONLY one JSON object with the following fields:
   For example, use wing_nostalgia for hall memories, mess_disaster for canteen or
   mess stories, cdc_intern_chaos for internships, fest_energy for clubs or festivals
   and campus_life if no other category fits.
-- summary_caption: for a safe story, a natural hook in the student's register, at
-  most 45 words with 2 to 4 relevant hashtags. No invented facts or identities.
-- admin_reply: optional 4 to 14 word warm or dry observation that can stand alone
-  as the caption. No hashtags or ridicule. Use an empty string if nothing fits.
 - story_share_candidate: JSON boolean. True only for safe, non-identifying material
   with a clear public-interest takeaway. False for routine humour, crushes and gossip.
 - rejection_reason: empty for safe stories, otherwise a short general reason.
 - story_review_reason: empty unless an unsafe entry suggests a useful general reminder
   about page rules. If so, write two short neutral sentences safe for a public Story.
   Never quote, hint at, paraphrase or reveal details from the submission.
+- caption: a single string or "" following the guidance below.
 
-When unsafe, return empty strings for summary_caption and admin_reply, and false
-for story_share_candidate. Use actual JSON booleans, never strings or numbers.
+When unsafe, return "" for caption and false for story_share_candidate.
+Use actual JSON booleans, never strings or numbers.
+
+{CAPTION_GUIDE}
 """.strip()
 
 
@@ -111,6 +111,9 @@ class GeminiProcessor:
     def moderate_and_shortlist_confession(self, confession_text: str) -> ModerationResponse:
         result = self._request_json(MODERATION_PROMPT, {"text": confession_text}, ModerationResponse)
         result.category = normalize_category(result.category)
+        result.caption = (
+            clean_caption(result.caption, source=confession_text) if result.is_safe else ""
+        )
         return result
 
     def rank_confessions(self, confessions: list[Confession]) -> list[ConfessionScore]:

@@ -1,15 +1,18 @@
 import json
-import random
-import requests
 import os
+import random
 import time
+from typing import List
+
 import cloudinary
 import cloudinary.api
-from cloudinary.exceptions import Error
 import cloudinary.uploader
-from typing import List
-from model import Confession
+import requests
+from cloudinary.exceptions import Error
+
+from captions import clean_caption
 from confession_image_generator import ConfessionImageGenerator
+from model import Confession
 from reel_generator import FfmpegReelGenerator
 
 # --- Configuration ---
@@ -117,22 +120,7 @@ class InstagramPoster:
             print(f"Error uploading reel to Cloudinary: {e}")
             return ""
 
-    def build_post_caption(self, caption: str | None, sigma_reply: str | None) -> str:
-        """Build the final caption string without leaking None values into the post."""
-        hashtag_block = (
-            "#IITKQuickConfessions #IITKConfessions #confession "
-            "#iitk #iitkanpur #iit #jee #jeeadvanced #jeemains"
-        )
-        admin_reply = (sigma_reply or "").strip()
-        clean_caption = (caption or "").strip()
-
-        if admin_reply:
-            return f"Admin reply: {admin_reply}\n\n{hashtag_block}"
-        if clean_caption:
-            return f"{clean_caption}\n\n{hashtag_block}"
-        return hashtag_block
-
-    def create_instagram_carousel(self, image_urls: List[str], caption: str | None, sigma_reply: str | None) -> str:
+    def create_instagram_carousel(self, image_urls: list[str], caption: str | None = None) -> str:
         """Create Instagram carousel post"""
         if not self.instagram_page_id or not self.access_token:
             print("Instagram API credentials not set.")
@@ -146,26 +134,21 @@ class InstagramPoster:
         # Create carousel container
         url = f"{self.fb_graph_api_base}/me/media"
         
-        # First, create media objects for each image
+        # Only the parent carries the optional caption.
+        headers = {"Authorization": f"Bearer {self.access_token}"}
         media_ids = []
         for image_url in image_urls:
-
-            headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self.access_token}"
-            }
             params = {
                 'image_url': image_url,
-                'caption': caption,
                 'is_carousel_item': 'true',
             }
             
             try:
-                response = requests.post(url, headers=headers, params=params)
+                response = requests.post(url, headers=headers, data=params)
                 response.raise_for_status()
                 media_id = response.json().get('id')
                 media_ids.append(media_id)
-                print(f"Created carousel item")
+                print("Created carousel item")
             except requests.exceptions.RequestException as e:
                 print(f"Error creating carousel item: {e}")
                 return ""
@@ -174,19 +157,19 @@ class InstagramPoster:
         carousel_params = {
             'media_type': 'CAROUSEL',
             'children': ','.join(media_ids),
-            'caption': self.build_post_caption(caption, sigma_reply),
-            'access_token': self.access_token
         }
+        if line := clean_caption(caption):
+            carousel_params["caption"] = line
         
         try:
-            response = requests.post(url, params=carousel_params)
+            response = requests.post(url, headers=headers, data=carousel_params)
             response.raise_for_status()
             carousel_id = response.json().get('id')
-            print(f"Created carousel container")
+            print("Created carousel container")
             return carousel_id
         except requests.exceptions.RequestException as e:
-            print(f"Error creating carousel container: {e}")
-            print(f"Response: {response.text}")
+            status = getattr(e.response, "status_code", "n/a")
+            print(f"Error creating carousel container (HTTP {status}).")
             return ""
 
     def pick_trending_music(self) -> str:
@@ -221,7 +204,9 @@ class InstagramPoster:
         print(f"Selected trending music: {track.get('title')} - {track.get('display_artist')} ({track['audio_id']})")
         return str(track["audio_id"])
 
-    def create_instagram_reel(self, video_url: str, caption: str | None, sigma_reply: str | None, audio_id: str = "") -> str:
+    def create_instagram_reel(
+        self, video_url: str, caption: str | None = None, *, audio_id: str = ""
+    ) -> str:
         """Create Instagram reel post, attaching trending music when audio_id is given.
 
         If Instagram rejects the audio, retries without it so the reel still posts
@@ -240,8 +225,9 @@ class InstagramPoster:
         data = {
             'media_type': 'REELS',
             'video_url': video_url,
-            'caption': self.build_post_caption(caption, sigma_reply),
         }
+        if line := clean_caption(caption):
+            data["caption"] = line
         
         attempts = [data]
         if audio_id:
@@ -261,9 +247,8 @@ class InstagramPoster:
                 print(f"Reel media container created: {media_container_id}")
                 return media_container_id
             except requests.exceptions.RequestException as e:
-                print(f"Error creating reel media container: {e}")
-                if hasattr(e, 'response') and e.response is not None:
-                    print(f"Response: {e.response.text}")
+                status = getattr(e.response, "status_code", "n/a")
+                print(f"Error creating reel media container (HTTP {status}).")
                 if attempt_data is not data:
                     print("Retrying reel container without trending music...")
         return ""
@@ -539,7 +524,9 @@ class InstagramPoster:
 
                 # Create Instagram reel post
                 trending_audio_id = self.pick_trending_music()
-                media_container_id = self.create_instagram_reel(reel_url, confession.summary_caption, confession.sigma_reply, trending_audio_id)
+                media_container_id = self.create_instagram_reel(
+                    reel_url, confession.caption, audio_id=trending_audio_id
+                )
 
                 if media_container_id:
                     print("Waiting for Instagram to process reel...")
@@ -582,7 +569,7 @@ class InstagramPoster:
                     return False
 
                 # Create Instagram carousel
-                media_container_id = self.create_instagram_carousel(public_urls, confession.summary_caption, confession.sigma_reply)
+                media_container_id = self.create_instagram_carousel(public_urls, confession.caption)
 
                 if media_container_id:
                     print("Waiting for Instagram to process media...")
@@ -705,10 +692,8 @@ if __name__ == "__main__":
         timestamp= '14/06/2025 19:30:55',
         row_num=1,
         text="I secretly love pineapple on pizza and I'm tired of pretending I don't!",
-        summary_caption="🍕 Food confession time! #confessions #foodie #unpopularopinion",
         sentiment="positive",
         count=1,
-        sigma_reply="Embrace your unique taste! Pineapple on pizza is a bold choice! 🍍🍕"
     )
     
     # Test with long text that will create a carousel
@@ -716,10 +701,9 @@ if __name__ == "__main__":
         timestamp='14/06/2025 19:35:00',
         row_num=2,
         text= """I've been living a double life for the past three years. By day, I'm a corporate lawyer working 80-hour weeks in a prestigious firm. Everyone thinks I'm this successful, put-together person. But by night, I'm a street artist creating murals in abandoned buildings around the city. I've never told anyone, not even my closest friends or family. The art world knows me by a completely different name, and I've even sold some pieces to galleries. The crazy part is that some of my corporate colleagues have unknowingly bought my art for their offices. I'm torn between two worlds - the financial security of my legal career and the creative fulfillment of my art. Sometimes I wonder what would happen if these two worlds collided. Would I lose everything I've worked for, or would people finally see the real me? I dream of the day I can just be an artist full-time, but the fear of disappointing everyone and losing my stable income keeps me trapped in this double life. It's exhausting pretending to be someone I'm not during the day, but I don't know how to break free from this cycle.""",
-        summary_caption="🎨 Living a double life between corporate world and street art... #confessions #artist #doublelife #authentic #dreams",
+        caption="The client list overlaps with the office directory.",
         sentiment="mixed",
         count=2,
-        sigma_reply="Your story is a powerful reminder of the struggle between passion and stability."
     )
     
     poster = InstagramPoster()

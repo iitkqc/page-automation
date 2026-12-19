@@ -129,11 +129,6 @@ class GoogleFormReader:
             timestamp=row[0],
             row_num=row_num,
             text=row[1],
-            summary_caption=None,
-            sentiment=None,
-            category=None,
-            sigma_reply=None,
-            pinned_comments=None,
             force_post=force_post,
         )
 

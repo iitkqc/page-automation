@@ -1,6 +1,7 @@
 import os
 from datetime import datetime
 
+from captions import caption_key
 from gemini_processor import GeminiProcessor
 from google_form_reader import GoogleFormReader
 from insta_poster import InstagramPoster
@@ -179,8 +180,7 @@ class ConfessionAutomation:
             confession.moderation_passed = True
             confession.sentiment = result.sentiment
             confession.category = result.category
-            confession.summary_caption = result.summary_caption
-            confession.sigma_reply = result.admin_reply
+            confession.caption = result.caption or ""
             confession.story_share_candidate = result.story_share_candidate
             confession.rejection_reason = ""
             confession.story_review_reason = ""
@@ -253,6 +253,7 @@ class ConfessionAutomation:
         if any(post.moderation_passed is not True for post in shortlisted_posts):
             raise RuntimeError("Cannot publish a submission without moderation approval.")
         attempted_rows = set()
+        used_captions = set()
         
         for i, post_data in enumerate(shortlisted_posts):
             print(f"Attempting to schedule post {i+1}/{len(shortlisted_posts)}...")
@@ -260,8 +261,11 @@ class ConfessionAutomation:
             post_data.count = count + 1
             
             try:
-                # Use the Instagram poster to schedule the post
+                key = caption_key(post_data.caption)
+                if key in used_captions:
+                    post_data.caption = ""
                 if self.instagram_poster.schedule_instagram_post(post_data):
+                    used_captions.add(key)
                     print(f"Successfully scheduled confession ID: {post_data.timestamp} to Instagram!")
                     # Mark as processed in sheet with status 1 (success)
                     self.google_reader.increment_count()
