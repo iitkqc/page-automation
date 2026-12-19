@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -274,6 +274,7 @@ dependencies = [
     { name = "gspread" },
     { name = "openai" },
     { name = "pillow" },
+    { name = "pydantic" },
     { name = "pytz" },
     { name = "requests" },
 ]
@@ -288,6 +289,7 @@ requires-dist = [
     { name = "gspread", specifier = ">=6.2.1" },
     { name = "openai", specifier = ">=1.55.0" },
     { name = "pillow", specifier = ">=11.2.1" },
+    { name = "pydantic", specifier = ">=2.11.5" },
     { name = "pytz", specifier = ">=2025.2" },
     { name = "requests", specifier = ">=2.32.4" },
 ]

@@ -481,6 +481,9 @@ class InstagramPoster:
 
     def schedule_instagram_post(self, confession: Confession) -> bool:
         """Main function to process confession and post to Instagram"""
+        if confession.moderation_passed is not True:
+            print("Skipping post without moderation approval.")
+            return False
         print(f"Processing confession: {confession.timestamp}")
         try:
             # Initialize image generator

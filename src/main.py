@@ -1,12 +1,11 @@
 import os
 from datetime import datetime
 
-# Import the new class-based modules
-from google_form_reader import GoogleFormReader
 from gemini_processor import GeminiProcessor
+from google_form_reader import GoogleFormReader
 from insta_poster import InstagramPoster
-from model import Confession, ManualPostEnhancementResponse, ModerationResponse
-from typing import List
+from model import Confession
+
 
 class ConfessionAutomation:
     def __init__(self):
@@ -14,7 +13,7 @@ class ConfessionAutomation:
         self.sheet_url = os.getenv("GOOGLE_SHEET_URL")
         self.credentials_json_base64 = os.getenv("GOOGLE_SHEETS_CREDENTIALS_FILE")
         self.instagram_page_id = os.getenv("INSTAGRAM_PAGE_ID")
-        configured_post_limit = int(os.getenv("MAX_CONFESSION_PER_RUN", 2))
+        configured_post_limit = int(os.getenv("MAX_CONFESSION_PER_RUN") or 2)
         self.max_confession_per_run = max(1, min(configured_post_limit, 2))
         self.total_confessions_to_choose_from = 5
         
@@ -40,7 +39,7 @@ class ConfessionAutomation:
             return False
 
     def ensure_gemini_processor(self) -> bool:
-        """Lazily initialize Gemini so manual override posts do not depend on it."""
+        """Every post needs a working moderation client, including manual picks."""
         if self.gemini_processor is not None:
             return True
 
@@ -48,7 +47,7 @@ class ConfessionAutomation:
             self.gemini_processor = GeminiProcessor()
             return True
         except Exception as e:
-            print(f"Error setting up Gemini processor: {e}")
+            print(f"Moderation unavailable ({type(e).__name__}). No posts will be published.")
             return False
 
     def setup_instagram_token(self):
@@ -102,163 +101,96 @@ class ConfessionAutomation:
             print("No new confessions found in the Google Sheet.")
             return
 
-        force_post_confessions = [item for item in new_confessions if item.force_post]
-        regular_confessions = [item for item in new_confessions if not item.force_post]
-        ai_candidates = []
-        ai_selected_posts = []
-        shortlisted_posts = []
-        remaining_slots = self.max_confession_per_run
-
-        if force_post_confessions:
-            prioritized_force_posts = force_post_confessions[:remaining_slots]
-            print(
-                f"Found {len(force_post_confessions)} manual override confession(s). "
-                f"Posting up to {len(prioritized_force_posts)} of them first this run."
-            )
-            self.prepare_force_posts(prioritized_force_posts)
-            shortlisted_posts.extend(prioritized_force_posts)
-            remaining_slots -= len(prioritized_force_posts)
-
-        if remaining_slots > 0 and regular_confessions:
-            if len(regular_confessions) >= self.total_confessions_to_choose_from:
-                if not self.ensure_gemini_processor():
-                    if shortlisted_posts:
-                        print(
-                            "Gemini setup failed while manual override posts are present, "
-                            "so only the override rows will be posted."
-                        )
-                    else:
-                        print("Gemini setup failed and there are no manual override posts to continue with.")
-                        return
-                else:
-                    ai_candidates = regular_confessions[-self.total_confessions_to_choose_from:]
-                    print(
-                        f"Processing {len(ai_candidates)} regular confession(s) to fill "
-                        f"{remaining_slots} remaining post slot(s)."
-                    )
-
-                    ai_selected_posts = self.moderate_confessions(ai_candidates)
-
-                    if ai_selected_posts:
-                        print(
-                            f"Selecting top {remaining_slots} confession(s) "
-                            "based on creativity and potential reach..."
-                        )
-                        ai_selected_posts = self.gemini_processor.select_top_confessions(
-                            ai_selected_posts,
-                            max_count=remaining_slots
-                        )
-                        print(f"Selected {len(ai_selected_posts)} AI confession(s) for posting.")
-                        shortlisted_posts.extend(ai_selected_posts)
-                    else:
-                        print("No safe AI-reviewed confessions found for posting.")
-            else:
-                print(
-                    f"Found only {len(regular_confessions)} regular confession(s). "
-                    f"Need at least {self.total_confessions_to_choose_from} for AI shortlisting, "
-                    "so leaving those rows untouched for a later run."
-                )
-
-        shortlisted_posts = shortlisted_posts[:self.max_confession_per_run]
-        if not shortlisted_posts:
-            if ai_candidates:
-                self.post_ai_rejection_summary_story(ai_candidates)
-            print("No confessions ready for posting.")
-            self.instagram_poster.delete_all_assets()
+        priority = [item for item in new_confessions if item.force_post]
+        regular = [item for item in new_confessions if not item.force_post]
+        batch_size = self.total_confessions_to_choose_from
+        if not priority and len(regular) < batch_size:
+            print(f"Waiting for {batch_size} regular submissions. Found {len(regular)}.")
+            return
+        if not self.ensure_gemini_processor():
             return
 
-        # Schedule posts and track which ones were successfully scheduled
-        attempted_rows = self.schedule_posts(shortlisted_posts)
+        # Manual priority bypasses ranking, never the safety check. Do not publish
+        # or update statuses until all required model responses have validated.
+        seen_text = set()
+        shortlisted_posts = self.moderate_confessions(
+            priority, seen_text, max_approved=self.max_confession_per_run
+        )
+        remaining_slots = self.max_confession_per_run - len(shortlisted_posts)
+        ai_candidates = []
+        ai_selected_posts = []
+        if remaining_slots and len(regular) >= batch_size:
+            ai_candidates = regular[-batch_size:]
+            approved = self.moderate_confessions(ai_candidates, seen_text)
+            if approved:
+                ai_selected_posts = self.gemini_processor.select_top_confessions(
+                    approved, max_count=remaining_slots
+                )
+                shortlisted_posts.extend(ai_selected_posts)
 
-        # Only mark AI-reviewed confessions as 0 if the system processed at least one post.
-        # Manual override confessions are never marked as rejected here.
-        if attempted_rows:
-            ai_candidate_rows = [item.row_num for item in ai_candidates]
-            ai_selected_rows = [item.row_num for item in ai_selected_posts]
-            rejected_rows = set(ai_candidate_rows) - set(ai_selected_rows)
-            for row in rejected_rows:
-                self.google_reader.mark_confession_as_processed(row, 0)
-                print(f"Marked row {row} as NOT POSTED (rejected during selection) in Google Sheet.")
+        if shortlisted_posts:
+            if not self.schedule_posts(shortlisted_posts):
+                print("No posts succeeded. Leaving the batch pending for retry.")
+                return
+            published = True
         else:
-            print("No posts were attempted. System may have failed. Not marking confessions as processed.")
+            print("No confessions ready for posting.")
+            published = bool(ai_candidates) and self.post_ai_rejection_summary_story(ai_candidates)
 
-        # Cleanup
-        self.instagram_poster.delete_all_assets()
+        # A valid all-rejected batch would otherwise be the same five rows every
+        # run. Never close a failed publication or a held manual row as rejected.
+        selected_rows = {item.row_num for item in ai_selected_posts}
+        for item in ai_candidates:
+            if item.row_num not in selected_rows:
+                self.google_reader.mark_confession_as_processed(item.row_num, 0)
+
+        if published:
+            self.instagram_poster.delete_all_assets()
         print(f"Confession automation finished at {datetime.now()}")
 
-    def prepare_force_posts(self, confessions: List[Confession]) -> None:
-        """Populate post metadata for manual override posts without moderation gating."""
-        gemini_ready = self.ensure_gemini_processor()
-
-        for confession in confessions:
-            confession.summary_caption = ""
-            confession.sentiment = confession.sentiment or "Neutral"
-            confession.category = confession.category or "campus_life"
-            confession.sigma_reply = ""
-            confession.pinned_comments = None
-            confession.story_share_candidate = False
-
-            if not gemini_ready:
-                continue
-
-            try:
-                result: ManualPostEnhancementResponse = self.gemini_processor.enrich_manual_post(confession.text)
-                confession.summary_caption = result.summary_caption
-                confession.sentiment = result.sentiment
-                confession.category = result.category
-                confession.sigma_reply = result.admin_reply
-                confession.pinned_comments = {
-                    "funny": result.funny_pinned_comment,
-                    "empathetic": result.empathetic_pinned_comment,
-                    "discussion_bait": result.discussion_pinned_comment,
-                }
-                confession.story_share_candidate = result.story_share_candidate
-            except Exception as e:
-                print(
-                    f"Manual post enrichment failed for confession ID {confession.timestamp}: {e}. "
-                    "Continuing with fallback caption/comment defaults."
-                )
-
-    def moderate_confessions(self, new_confessions: List[Confession]) -> List[Confession]:
-        """Moderate confessions using Gemini and return safe ones."""
-        shortlisted_confessions = []
-        
+    def moderate_confessions(
+        self,
+        new_confessions: list[Confession],
+        seen_text: set[str] | None = None,
+        *,
+        max_approved: int | None = None,
+    ) -> list[Confession]:
+        """Apply the same independent safety decision to priority and regular posts."""
+        if seen_text is None:
+            seen_text = set()
+        approved = []
         for confession in new_confessions:
-            print(f"\nProcessing confession ID: {confession.timestamp}")
-
-            if len(confession.text) < 60:
+            confession.moderation_passed = False
+            key = " ".join(confession.text.casefold().split())
+            if not key or key in seen_text:
+                continue
+            if not confession.force_post and len(confession.text) < 60:
                 confession.rejection_reason = "It felt too brief and underdeveloped for the feed."
                 confession.story_review_reason = ""
-                print(f"Confession ID {confession.timestamp} is too short to process. Skipping.")
                 continue
-            
-            # Moderate and shortlist using Gemini
-            gemini_result: ModerationResponse = self.gemini_processor.moderate_and_shortlist_confession(confession.text)
 
-            
-            if gemini_result.is_safe:
-                print(
-                    f"Confession deemed SAFE. Sentiment: {gemini_result.sentiment}. "
-                    f"Category: {gemini_result.category}. "
-                    f"Story share: {'yes' if gemini_result.story_share_candidate else 'no'}"
-                )
-                confession.sentiment = gemini_result.sentiment
-                confession.category = gemini_result.category
-                confession.summary_caption = gemini_result.summary_caption
-                confession.story_share_candidate = gemini_result.story_share_candidate
-                confession.rejection_reason = ""
-                confession.story_review_reason = ""
-                shortlisted_confessions.append(confession)
-            else:
-                confession.rejection_reason = (
-                    gemini_result.rejection_reason.strip()
-                    or "It did not feel safe enough for a public campus feed."
-                )
-                confession.story_review_reason = (gemini_result.story_review_reason or "").strip()
-                print(f"Confession deemed UNSAFE: {gemini_result.rejection_reason}")
+            seen_text.add(key)
+            result = self.gemini_processor.moderate_and_shortlist_confession(confession.text)
+            if result.is_safe is not True:
+                confession.rejection_reason = result.rejection_reason.strip()
+                confession.story_review_reason = result.story_review_reason.strip()
+                continue
 
-        print(f"\nFound {len(shortlisted_confessions)} safe confessions.")
-        return shortlisted_confessions
+            confession.moderation_passed = True
+            confession.sentiment = result.sentiment
+            confession.category = result.category
+            confession.summary_caption = result.summary_caption
+            confession.sigma_reply = result.admin_reply
+            confession.story_share_candidate = result.story_share_candidate
+            confession.rejection_reason = ""
+            confession.story_review_reason = ""
+            approved.append(confession)
+            if len(approved) == max_approved:
+                break
+
+        if new_confessions:
+            print(f"Moderation approved {len(approved)} submissions.")
+        return approved
 
     def normalize_story_review_reason(self, reason: str) -> str:
         """Normalize AI-written story-review text so it can be pasted directly onto Story slides."""
@@ -269,7 +201,7 @@ class ConfessionAutomation:
         cleaned = cleaned.replace(" .", ".").replace(" ,", ",")
         return cleaned.strip()
 
-    def build_ai_rejection_story_text(self, ai_candidates: List[Confession]) -> str:
+    def build_ai_rejection_story_text(self, ai_candidates: list[Confession]) -> str:
         """Build the rejection story directly from AI-generated review notes."""
         story_review_reasons = [
             self.normalize_story_review_reason(confession.story_review_reason or "")
@@ -293,11 +225,18 @@ class ConfessionAutomation:
 
         return "\n\n".join(unique_reasons[:2])
 
-    def post_ai_rejection_summary_story(self, ai_candidates: List[Confession]) -> bool:
+    def post_ai_rejection_summary_story(self, ai_candidates: list[Confession]) -> bool:
         """Best-effort story share summarizing why some AI-reviewed confessions were skipped."""
         story_text = self.build_ai_rejection_story_text(ai_candidates)
         if not story_text:
             print("Skipping AI rejection summary story because there was no strong audience-facing angle.")
+            return False
+
+        # These notes came from rejected submissions. Check the exact combined
+        # text separately before it can be displayed in a public Story.
+        review = self.gemini_processor.moderate_and_shortlist_confession(story_text)
+        if review.is_safe is not True:
+            print("Skipping rejection summary because it did not pass moderation.")
             return False
 
         print("Posting AI rejection summary story...")
@@ -306,11 +245,13 @@ class ConfessionAutomation:
             public_id_suffix=f"ai_rejection_summary_{int(datetime.now().timestamp())}",
         )
 
-    def schedule_posts(self, shortlisted_posts: List[Confession]) -> set:
+    def schedule_posts(self, shortlisted_posts: list[Confession]) -> set[int]:
         """
         Schedule posts using Instagram Graph API.
         Returns a set of row numbers that were successfully scheduled.
         """
+        if any(post.moderation_passed is not True for post in shortlisted_posts):
+            raise RuntimeError("Cannot publish a submission without moderation approval.")
         attempted_rows = set()
         
         for i, post_data in enumerate(shortlisted_posts):

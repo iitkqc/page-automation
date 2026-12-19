@@ -1,36 +1,35 @@
-from typing import Optional, List
 from dataclasses import dataclass
+from typing import Annotated, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
 
 @dataclass
 class Confession:
     timestamp: str
     row_num: int
     text: str
-    summary_caption: Optional[str] = None
-    sentiment: Optional[str] = None
-    category: Optional[str] = None
-    sigma_reply: Optional[str] = None
-    pinned_comments: Optional[dict[str, str]] = None
-    count: Optional[int] = None
+    summary_caption: str | None = None
+    sentiment: str | None = None
+    category: str | None = None
+    sigma_reply: str | None = None
+    pinned_comments: dict[str, str] | None = None
+    count: int | None = None
     story_share_candidate: bool = False
     force_post: bool = False
-    rejection_reason: Optional[str] = None
-    story_review_reason: Optional[str] = None
+    rejection_reason: str | None = None
+    story_review_reason: str | None = None
+    moderation_passed: bool = False
 
-@dataclass
-class ConfessionSelectionResponse:
-    """Response schema for confession selection."""
-    indices: List[int]
-    admin_replies: List[str]
-    funny_pinned_comments: List[str]
-    empathetic_pinned_comments: List[str]
-    discussion_pinned_comments: List[str]
-    rejection_reasons: List[str]
-    rejection_story_reasons: List[str]
 
-@dataclass
-class ModerationResponse:
-    """Response schema for confession moderation."""
+class ModelResponse(BaseModel):
+    # In particular, "false" must never be treated as approval, or true as a score.
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+
+class ModerationResponse(ModelResponse):
+    """Only the individual safety check can approve a submission."""
+
     is_safe: bool
     rejection_reason: str
     sentiment: str
@@ -38,16 +37,52 @@ class ModerationResponse:
     summary_caption: str
     story_share_candidate: bool
     story_review_reason: str
+    admin_reply: str = ""
+
+    @model_validator(mode="after")
+    def check_approval(self) -> Self:
+        if self.is_safe and (self.rejection_reason.strip() or self.story_review_reason.strip()):
+            raise ValueError("Approval conflicts with rejection notes")
+        if not self.is_safe and self.story_share_candidate:
+            raise ValueError("Rejection conflicts with Story approval")
+        return self
 
 
-@dataclass
-class ManualPostEnhancementResponse:
-    """Response schema for manual post caption/comment generation."""
-    sentiment: str
-    category: str
-    summary_caption: str
-    admin_reply: str
-    funny_pinned_comment: str
-    empathetic_pinned_comment: str
-    discussion_pinned_comment: str
-    story_share_candidate: bool
+Rating = Annotated[int, Field(ge=0, le=4)]
+
+
+class ConfessionScore(ModelResponse):
+    """ID is local to this batch. No generated copy or model-supplied totals."""
+
+    id: int = Field(ge=1)
+    sendability: Rating
+    relatability: Rating
+    storytelling: Rating
+    emotional_impact: Rating
+    iitk_specificity: Rating
+
+    @property
+    def weighted_score(self) -> float:
+        """Editorial score out of 100, with no intermediate rounding."""
+        return (
+            35 * self.sendability
+            + 20 * self.relatability
+            + 20 * self.storytelling
+            + 15 * self.emotional_impact
+            + 10 * self.iitk_specificity
+        ) / 4
+
+
+class ConfessionSelectionResponse(ModelResponse):
+    scores: list[ConfessionScore]
+
+    def ranked(self, candidate_count: int) -> list[ConfessionScore]:
+        """Require one result per input before using any result."""
+        if sorted(score.id for score in self.scores) != list(range(1, candidate_count + 1)):
+            raise RuntimeError(
+                "Incomplete or invalid scoring batch. Retry without changing row statuses."
+            )
+        return sorted(
+            self.scores,
+            key=lambda score: (-score.weighted_score, -score.sendability, score.id),
+        )

@@ -13,6 +13,7 @@ dependencies = [
     "gspread>=6.2.1",
     "openai>=1.55.0",
     "pillow>=11.2.1",
+    "pydantic>=2.11.5",
     "pytz>=2025.2",
     "requests>=2.32.4",
 ]

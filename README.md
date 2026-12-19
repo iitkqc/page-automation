@@ -8,29 +8,27 @@ An automated pipeline for processing, moderating, and posting confessions to the
 
 This project automates the process of:
 1. Fetching confessions from Google Sheets
-2. Moderating content using Google's Gemini AI
+2. Moderating each submission and ranking approved stories with NVIDIA Nemotron
 3. Generating creative captions and summaries
 4. Scheduling posts to Instagram using the Graph API
 
 ## Features
 
 - 🔄 Automated confession processing pipeline
-- 🤖 AI-powered content moderation using Gemini
+- 🤖 Separate safety checks and weighted confession ranking
 - 📝 Smart caption generation
 - 📅 Automated Instagram post scheduling
 - ✅ Duplicate prevention system
 - 📊 Google Sheets integration for confession management
 
-Manual override posting is also supported through the Google Sheet.
-
-Note: Detailed documentation can be found at: [documentation](Documentation.md).
+The [selection rubric](Documentation.md#how-confessions-are-selected) gives the most weight to stories a reader would privately send to a friend. Manual picks get priority and still require safety approval.
 
 ## Tech Stack
 
-- Python 3.x
+- Python 3.12+
 - Google Sheets API
 - Instagram Graph API
-- Google Gemini AI
+- NVIDIA's OpenAI-compatible inference API
 - GitHub Actions (for automation)
 
 ## Setup
@@ -48,7 +46,8 @@ uv sync --frozen
 
 3. Set up environment variables:
 ```bash
-GOOGLE_API_KEY="YOUR_GEMINI_API_KEY"
+NVIDIA_API_KEY="YOUR_NVIDIA_API_KEY"
+MODEL_NAME="nvidia/nemotron-3.5-lightning-30b-a3b"
 GOOGLE_SHEET_URL="YOUR_GOOGLE_FORMS_ID"
 GOOGLE_SHEETS_CREDENTIALS_FILE="google_sheet_credentials_file_base64_encoded"
 INSTAGRAM_PAGE_ID="YOUR_INSTAGRAM_PAGE_ID"
@@ -57,7 +56,7 @@ INSTAGRAM_APP_SECRET="YOUR_INSTAGRAM_APP_SECRET"
 CLOUDINARY_CLOUD_NAME="YOUR_CLOUDINARY_CLOUD_NAME"
 CLOUDINARY_API_KEY="YOUR_CLOUDINARY_API_KEY"
 CLOUDINARY_API_SECRET="YOUR_CLOUDINARY_API_SECRET"
-MAX_CONFESSION_PER_RUN=8
+MAX_CONFESSION_PER_RUN=2
 ```
 
 ## Google form response sheet header should look like
@@ -65,12 +64,14 @@ MAX_CONFESSION_PER_RUN=8
 | Timestamp | Your Confession |	Status	| Post | {{Confession count}} | {{INSTAGRAM_ACCESS_TOKEN}} |
 |-----------|-----------------|---------|------|----------------------|----------------------------|
 
-Write `1` in the `Post` column to bypass Gemini moderation and shortlist selection for that confession. Manual override posts still get AI-generated caption/admin-comment metadata before posting. If more than 2 rows have `Post = 1`, the automation handles only those rows in that run, up to 5 manual posts maximum, and skips the AI pipeline. If 1 or 2 rows have `Post = 1`, those rows are posted and the normal AI pipeline also runs for the regular queue. After a successful post, the automation clears that `1` and writes `1` to the `Status` column.
+Write `1` in the `Post` column to give a submission priority. Approved priority rows take the first available slots. The run limit is one or two posts in total. Successful publication clears the priority flag and sets `Status` to `1`. A rejected priority row stays pending for admin review.
 
 ## File Structure
 ```
 src/
-├── gemini_processor.py      # GeminiProcessor class
+├── gemini_processor.py      # NVIDIA moderation and ranking client
+├── selection_prompt.py      # Scoring criteria and examples
+├── model.py                 # Validated responses and weighted totals
 ├── google_form_reader.py    # GoogleFormReader class
 ├── insta_poster.py         # InstagramPoster + ConfessionImageGenerator classes
 └── main.py                 # ConfessionAutomation orchestrator class

@@ -1,12 +1,44 @@
-## File Documentation 
+## How confessions are selected
+
+Instagram head Adam Mosseri said sends carry slightly more weight when reaching people who do not follow you. Watch time and likes matter too. [Ranking guidance](https://www.socialmediatoday.com/news/instagram-shares-algorithm-insights-2025/738034/) and [Meta's explanation of ranking](https://about.fb.com/news/2023/06/how-ai-ranks-content-on-facebook-and-instagram/) motivate the goal. The weights below are this page's editorial choices. A score of 90 does not predict a 90% chance of a send.
+
+[Research on sharing intentions](https://www.asc.upenn.edu/news-events/news/what-makes-us-share-posts-social-media) distinguishes personal relevance from relevance to someone you know. A student may recognize their own exam anxiety. A story about a friend always bringing a spare pen gives them someone to thank. The [prompt](src/selection_prompt.py) scores those reactions independently.
+
+| Criterion | Weight | Evidence for a high rating |
+| --- | ---: | --- |
+| Send to a friend | 35% | A particular friend comes to mind and the text gives a kind or funny reason to send it. |
+| Relatability | 20% | Readers recognize a specific feeling or habit from their own lives. |
+| Curiosity and storytelling | 20% | A detail or turn pays off the setup without withholding a person's identity for suspense. |
+| Emotional impact | 15% | An action earns a laugh, warmth or another lasting feeling. Severity of distress earns no bonus. |
+| IITK specificity | 10% | The payoff depends on campus life, such as the batch forming a Y at [Skyphoto](https://iitk.ac.in/dora/spark/spark-issue-16/). |
+
+### What happens on each run
+
+1. The runner checks each eligible submission separately. The safety prompt considers the original text, including identifying clues, before it can compete. Approved `Post = 1` rows get priority in sheet order. Rejected priority rows stay pending. The runner skips repeated text within a run after normalizing case and whitespace.
+2. If slots remain, the regular queue still needs five pending entries and the 60-character minimum still applies to each. One ranking call receives only approved text and temporary IDs. There are no per-criterion calls. A public rejection Story, if proposed, gets a separate safety check on its combined text.
+3. The model returns five integers from 0 to 4 per entry. [Python](src/model.py) multiplies each by its percentage weight, adds the results and divides by four. For example, `[4, 3, 4, 3, 4]` earns `91.25/100`. Higher sendability breaks ties, then input order. All-zero entries cannot fill a spare slot. The runner logs the winning ratings without including submission text in the score log.
+4. Missing, duplicate or invalid ratings and ambiguous approvals stop publication and leave the batch pending. If all selected posts fail, the batch stays pending. After a completed selection with no winners, regular rows get `Status = 0` so the same five cannot block newer submissions.
+
+### Checking quality
+
+Run offline tests with `PYTHONPATH=src uv run --frozen python -m unittest discover -s tests -v`. They simulate the model, Sheets and Instagram.
+
+For an optional live check with an exported `NVIDIA_API_KEY`, run `PYTHONPATH=src uv run --frozen python tests/check_model.py`. This uses six synthetic moderation requests and two scoring requests in opposite orders. It has no publishing path. Check for shifts in the same story's English and Hindi ratings and changes when the order reverses. [Model judges can favor position and length](https://arxiv.org/abs/2306.05685), and Hindi is absent from [Nemotron's listed supported languages](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b/modelcard).
+
+The moderation service receives the original text, including submissions that may be rejected. Verify the provider agreement before using real data. [NVIDIA's trial terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) restrict production use and sensitive or personal inputs.
+
+To evaluate reach, compare posts at the same age and match format and time slot. Compare median sends per 1,000 accounts reached and non-follower reach before and after the change. If only total shares are available, label them as a proxy. Check Reel watch time alongside sends. Exclude manual picks and avoid changing the format during the comparison.
+
+## File Documentation
 
 ### 1. `GeminiProcessor` (gemini_processor.py)
-**Purpose**: Handles all Gemini AI operations for content moderation and selection.
+The class retains its historical name and uses NVIDIA's API for moderation and scoring.
 
 **Key Methods**:
-- `__init__()`: Initializes Gemini API client
-- `select_top_confessions(confessions, max_count=4)`: Selects best confessions using AI
-- `moderate_and_shortlist_confession(confession_text)`: Moderates content for safety
+- `__init__()` initializes the NVIDIA client
+- `rank_confessions(confessions)` validates and orders scores for approved submissions
+- `select_top_confessions(confessions, max_count=4)` returns the highest scoring eligible submissions
+- `moderate_and_shortlist_confession(confession_text)` moderates content for safety
 
 **Usage**:
 ```python
@@ -21,16 +53,12 @@ result = processor.moderate_and_shortlist_confession("Some confession text")
 - `__init__(sheet_url, credentials_path)`: Initializes with sheet URL and credentials
 - `get_latest_confessions_from_sheet()`: Fetches new confessions
 - `mark_confession_as_processed(row, status, clear_manual_post=False)`: Marks confessions as processed and can clear the manual override cell
-- `get_updated_count()`: Updates and returns confession count
+- `get_count()` and `increment_count()` read and update the confession count
 - `get_instagram_access_token()`: Retrieves Instagram token
 - `set_instagram_access_token(token)`: Updates Instagram token
 
 **Sheet note**:
-- Add a `Post` column after `Status` in the first row if you want manual override posting.
-- Writing `1` in that `Post` cell bypasses Gemini moderation and shortlist selection for that confession.
-- Manual override posts still get AI-generated caption and admin-comment metadata before posting.
-- If more than 2 rows have `Post = 1`, only those rows are processed in that run, with a maximum of 5 manual posts per run.
-- If 1 or 2 rows have `Post = 1`, those rows are posted and the normal AI pipeline also runs for regular rows.
+- Add a `Post` column after `Status` to enable manual priority. Writing `1` there skips ranking only. All posts require moderation and share the same one-to-two-post limit.
 - After a successful post, the automation clears the `Post` cell and writes `1` to the `Status` column.
 
 **Usage**:
@@ -44,22 +72,22 @@ confessions = reader.get_latest_confessions_from_sheet()
 
 **Key Methods**:
 - `__init__()`: Initializes with Instagram configuration
-- `schedule_instagram_post(confession_data, count)`: Main posting method
+- `schedule_instagram_post(confession)` checks moderation approval before rendering
 - `upload_images_to_cloudinary(image_paths, row_num)`: Uploads images
 - `refresh_instagram_access_token()`: Refreshes access token
 
 **Usage**:
 ```python
 poster = InstagramPoster()
-success = poster.schedule_instagram_post(confession_data, count)
+success = poster.schedule_instagram_post(approved_confession)
 ```
 
-### 4. `ConfessionImageGenerator` (insta_poster.py)
+### 4. `ConfessionImageGenerator` (confession_image_generator.py)
 **Purpose**: Generates confession images for Instagram posts.
 
 **Key Methods**:
-- `generate_confession_images(text, row_num, confession_id, count)`: Creates images
-- `split_text_into_slides(text)`: Splits long text into slides
+- `generate_confession_images()` creates images
+- `split_text_into_slides()` splits long text into slides
 - `create_slide_image(...)`: Creates individual slide images
 
 ### 5. `ConfessionAutomation` (main.py)
@@ -70,7 +98,7 @@ success = poster.schedule_instagram_post(confession_data, count)
 - `process_confessions()`: Main workflow method
 - `setup_components()`: Initializes all component classes
 - `moderate_confessions(confessions)`: Processes moderation
-- `schedule_posts(posts, confessions)`: Handles posting
+- `schedule_posts(posts)` requires moderation approval before posting
 
 **Usage**:
 ```python
