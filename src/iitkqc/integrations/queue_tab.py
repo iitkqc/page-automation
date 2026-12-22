@@ -15,7 +15,17 @@ from iitkqc.models import ConfessionScore
 
 QUEUE_TAB = "QC Queue"
 QUEUE_MARKER = "qc-queue-v1"
-STATES = {"pending", "ready", "review", "skipped", "publishing", "published", "retry", "uncertain"}
+STATES = {
+    "historical",
+    "pending",
+    "ready",
+    "review",
+    "skipped",
+    "publishing",
+    "published",
+    "retry",
+    "uncertain",
+}
 LEGACY_QUEUE_COLUMNS = [
     "row_num",
     "submitted_at",
@@ -45,9 +55,15 @@ class QueueEntry:
     published_at: str = field(default="", repr=False)
     content_key: str = field(default="", repr=False)
     duplicate_of: int = 0
+    source_key: str = field(default="", repr=False)
+
+    @property
+    def storage_key(self) -> str | int:
+        return self.source_key or self.row_num
 
 
 QUEUE_COLUMNS = [column.name for column in fields(QueueEntry)]
+ROW_NUMBER_COLUMNS = QUEUE_COLUMNS[:-1]
 
 
 def _integer(value, minimum: int = 0) -> int:
@@ -69,7 +85,7 @@ def _rating_object(pairs: list[tuple[str, object]]) -> dict:
 
 def _records(
     rows: Iterable[Sequence], column_count: int = len(QUEUE_COLUMNS)
-) -> dict[int, QueueEntry]:
+) -> dict[str | int, QueueEntry]:
     entries = {}
     try:
         for row in rows:
@@ -78,7 +94,7 @@ def _records(
             entry = QueueEntry(*row)
             entry.row_num = _integer(entry.row_num, 2)
             entry.attempts = _integer(entry.attempts)
-            if entry.state not in STATES or entry.row_num in entries:
+            if entry.state not in STATES or entry.storage_key in entries:
                 raise ValueError
             for stamp in (entry.submitted_at, entry.evaluated_at, entry.published_at):
                 if not isinstance(stamp, str):
@@ -91,6 +107,7 @@ def _records(
                 (entry.decision, r"[a-z][a-z0-9_]{0,63}"),
                 (entry.media_id, r"[A-Za-z0-9_-]{1,128}"),
                 (entry.content_key, r"[0-9a-f]{64}"),
+                (entry.source_key, r"[0-9a-f]{64}"),
             ):
                 if not isinstance(value, str) or (value and not re.fullmatch(pattern, value)):
                     raise ValueError
@@ -117,7 +134,7 @@ def _records(
                 entry.score = float(entry.score)
                 if not 0 <= entry.score <= 100:
                     raise ValueError
-            entries[entry.row_num] = entry
+            entries[entry.storage_key] = entry
     except (TypeError, ValueError, OverflowError):
         raise ValueError("Invalid or duplicate queue record") from None
     return entries
@@ -155,9 +172,13 @@ class QueueTab:
     first_row: int
     _sheet_id: int | None = None
     _capacity: int = 0
-    entries: dict[int, QueueEntry] = field(default_factory=dict)
+    entries: dict[str | int, QueueEntry] = field(default_factory=dict)
     _column_capacity: int = 0
     _legacy: bool = False
+
+    @property
+    def needs_identity_migration(self) -> bool:
+        return self._sheet_id is None or self._legacy
 
     def __post_init__(self) -> None:
         self._positions = {number: index for index, number in enumerate(self.entries, 2)}
@@ -180,7 +201,7 @@ class QueueTab:
             or rows[0][0] != QUEUE_MARKER
             or _integer(rows[0][1]) != form_id
             or any(value != "" for value in rows[0][3:])
-            or rows[1] not in (LEGACY_QUEUE_COLUMNS, QUEUE_COLUMNS)
+            or rows[1] not in (LEGACY_QUEUE_COLUMNS, ROW_NUMBER_COLUMNS, QUEUE_COLUMNS)
         ):
             raise ValueError("Unrecognized queue worksheet")
         return cls(
@@ -191,12 +212,19 @@ class QueueTab:
             tab.row_count,
             _records(rows[2:], len(rows[1])),
             _integer(tab.col_count, len(rows[1])),
-            rows[1] == LEGACY_QUEUE_COLUMNS,
+            rows[1] != QUEUE_COLUMNS,
         )
 
-    def save(self, entries: list[QueueEntry], *, extra_requests: list[dict] | None = None) -> None:
+    def save(
+        self,
+        entries: list[QueueEntry],
+        *,
+        extra_requests: list[dict] | None = None,
+        migrated_keys: dict[str, int] | None = None,
+    ) -> None:
         """Commit only the supplied rows and related form edits in one batch."""
         changes = _records(astuple(entry) for entry in entries)
+        migrated_keys = migrated_keys or {}
         positions = {}
         writes: dict[int, Sequence] = {}
         required = len(self._positions) + 2
@@ -220,11 +248,13 @@ class QueueTab:
             writes[1] = QUEUE_COLUMNS
         elif self._legacy:
             writes[1] = QUEUE_COLUMNS
-        for number, entry in changes.items():
-            index = self._positions.get(number)
+        for key, entry in changes.items():
+            previous_key = migrated_keys.get(key, key)
+            index = self._positions.get(previous_key)
             if index is None:
-                positions[number] = index = required
+                index = required
                 required += 1
+            positions[key] = index
             writes[index] = astuple(entry)
 
         if required > capacity:
@@ -249,5 +279,9 @@ class QueueTab:
             self._capacity = capacity
             self._column_capacity = column_capacity
             self._legacy = False
+            for key, previous_key in migrated_keys.items():
+                if key in changes:
+                    self._positions.pop(previous_key, None)
+                    self.entries.pop(previous_key, None)
             self._positions.update(positions)
             self.entries.update(changes)

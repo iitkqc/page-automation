@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import cached_property
+from hashlib import sha256
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import gspread
@@ -232,7 +233,7 @@ class SubmissionSheet:
                     self._remember_history(_value(row, 1))
 
     def pending_submissions(self) -> list[Confession]:
-        """Freeze the legacy pending boundary once, then scan across processed gaps."""
+        """Match decisions to submissions before using current row numbers for writes."""
         with _sheet_operation("read submissions"):
             self.published_content = {}
             self.published_texts = []
@@ -248,82 +249,167 @@ class SubmissionSheet:
             self._queue = QueueTab.load(self._book, self._form.id, first)
             self.queue_entries = {}
             self._sources = {}
-            for number, entry in sorted(self._queue.entries.items()):
-                source = rows[number - 1] if number <= len(rows) else []
-                reconciled = entry.state in {"publishing", "uncertain"} and (
-                    _value(source, status_column).strip() == "1"
-                )
-                if (entry.state == "published" or reconciled) and entry.content_key:
-                    self.published_content.setdefault(entry.content_key, number)
+            self._queue_repairs: dict[str | int, QueueEntry] = {}
+            self._migrated_keys: dict[str, int] = {}
+            dates = (
+                self._form.col_values(1, value_render_option=ValueRenderOption.unformatted)
+                if any(_value(row, 2).strip() for row in rows[1:])
+                else []
+            )
+            submitted = {}
+            source_keys = {}
+            content_keys = {}
             for number, row in enumerate(rows[1:], 2):
                 text = _value(row, 2)
-                entry = self._queue.entries.get(number)
-                published = _value(row, status_column).strip() == "1"
-                if not text.strip() or not (published or entry and entry.state == "published"):
+                if not text.strip():
                     continue
-                key = content_key(text)
-                if not key or not published and entry.content_key != key:
-                    continue
-                self.published_content[key] = min(number, self.published_content.get(key, number))
-                # Bounded by actual published source rows; never stored in the queue or logged.
-                self.published_texts.append((number, text))
-            for number, entry in self._queue.entries.items():
-                if entry.state not in {"publishing", "uncertain"}:
-                    continue
-                row = rows[number - 1] if number <= len(rows) else []
-                if _value(row, status_column).strip() not in {"0", "1"}:
-                    print(
-                        f"Check Instagram and reconcile row {number} and the counter before retrying."
-                    )
-                    raise ValueError("Unresolved publication may have used the next post number")
-            if len(rows) < 2:
-                return []
-            dates = None
-            manual, regular = [], []
-            for number, row in enumerate(rows[1:], 2):
-                if _value(row, layout.status).strip() or not _value(row, 2).strip():
-                    continue
-                priority = _value(row, layout.manual).strip() == "1"
-                if not priority and number < self._queue.first_row:
-                    continue
-                old = self._queue.entries.get(number)
-                if old and old.state in {"publishing", "uncertain", "published", "skipped"}:
-                    continue
-                if dates is None:
-                    dates = self._form.col_values(
-                        1, value_render_option=ValueRenderOption.unformatted
-                    )
                 stamp = _value(row, 1)
                 raw = dates[number - 1] if number <= len(dates) else stamp
-                submitted = submission_time(raw, self._book.timezone, self._book.locale)
-                self.queue_entries[number] = (
-                    replace(old, submitted_at=submitted) if old else QueueEntry(number, submitted)
-                )
-                post = Confession(stamp, number, _value(row, 2), force_post=priority)
+                date = submission_time(raw, self._book.timezone, self._book.locale)
+                submitted[number] = date
+                source_keys[number] = sha256(
+                    json.dumps([stamp, text], ensure_ascii=False).encode()
+                ).hexdigest()
+                content_keys[number] = content_key(text)
+
+            matched = self._match_queue(rows, status_column, submitted, source_keys, content_keys)
+            cutoff = min(
+                (
+                    datetime.fromisoformat(entry.evaluated_at)
+                    for entry in self._queue.entries.values()
+                    if entry.evaluated_at
+                ),
+                default=None,
+            )
+            manual, regular = [], []
+            seen_sources = set()
+            for number, key in source_keys.items():
+                row = rows[number - 1]
+                text = _value(row, 2)
+                status = _value(row, status_column).strip()
+                priority = _value(row, layout.manual).strip() == "1"
+                entry = matched.get(number)
+                repeated_source = key in seen_sources
+                seen_sources.add(key)
+                if status == "1" or entry and entry.state == "published":
+                    self._remember_history(text, "1", number)
+                    continue
+                if status or entry and entry.state == "skipped" or repeated_source:
+                    if status not in {"", "0"}:
+                        self._remember_history(text, status, number)
+                    continue
+                date = submitted[number]
+                if entry is None:
+                    # Existing v1 evaluations bound the one-time recovery. A newer form
+                    # response remains new even if archiving moved it above the old floor.
+                    migrated_history = (
+                        self._queue.needs_identity_migration
+                        and number < self._queue.first_row
+                        and not (cutoff and date and datetime.fromisoformat(date) > cutoff)
+                    )
+                    entry = QueueEntry(number, date, source_key=key)
+                    if migrated_history and not priority:
+                        entry.state = "historical"
+                        self._queue_repairs[key] = entry
+                if entry.state == "historical":
+                    if not priority:
+                        self._remember_history(text, "", number)
+                        continue
+                    entry = replace(entry, state="pending")
+                self.queue_entries[number] = entry
+                post = Confession(_value(row, 1), number, text, force_post=priority)
                 (manual if priority else regular).append(post)
             self._sources = {post.row_num: post for post in manual + regular}
-            for number, row in enumerate(rows[1:], 2):
-                status = _value(row, status_column).strip()
-                entry = self._queue.entries.get(number)
-                if (
-                    number not in self._sources
-                    and status not in {"0", "1"}
-                    and not (entry and entry.state in {"published", "skipped"})
-                ):
-                    self._remember_history(_value(row, 2), status, number)
-            if manual or regular:
+            if self._sources:
                 self._read_other_sources()
             return manual + regular[::-1]
 
+    def _match_queue(
+        self,
+        rows: list[list[str]],
+        status_column: int | None,
+        submitted: dict[int, str],
+        source_keys: dict[int, str],
+        content_keys: dict[int, str],
+    ) -> dict[int, QueueEntry]:
+        by_source = {}
+        by_content = {}
+        for number, key in source_keys.items():
+            by_source.setdefault(key, []).append(number)
+            by_content.setdefault((submitted[number], content_keys[number]), []).append(number)
+
+        matched = {}
+        for key, entry in sorted(
+            self._queue.entries.items(), key=lambda item: not item[1].source_key
+        ):
+            number = entry.row_num
+            if entry.source_key:
+                candidates = by_source.get(entry.source_key, [])
+            elif entry.content_key:
+                candidates = by_content.get((entry.submitted_at, entry.content_key), [])
+            elif (
+                number in submitted
+                and submitted[number] == entry.submitted_at
+                and entry.state not in {"skipped", "published"}
+                and (entry.submitted_at or entry.state not in {"publishing", "uncertain"})
+            ):
+                candidates = [number]
+            else:
+                candidates = []
+            source = candidates[0] if candidates else None
+            if entry.state in {"publishing", "uncertain"}:
+                status = (
+                    _value(rows[source - 1], status_column).strip() if len(candidates) == 1 else ""
+                )
+                if status not in {"0", "1"}:
+                    print(
+                        f"Check Instagram and reconcile the reserved submission "
+                        f"last recorded at row {number} before retrying."
+                    )
+                    raise ValueError("Unresolved publication may have used the next post number")
+                entry = replace(entry, state="published" if status == "1" else "skipped", token="")
+                self._queue_repairs[key] = entry
+            if entry.state == "published" and entry.content_key:
+                history_row = source or number
+                self.published_content.setdefault(entry.content_key, history_row)
+            if source is None:
+                continue
+            if source in matched:
+                # A prior v1 record may still exist for an unrelated reused row.
+                if not entry.source_key:
+                    continue
+                raise ValueError("Two queue records refer to the same submission")
+            source_key = source_keys[source]
+            updated = replace(
+                entry,
+                row_num=source,
+                submitted_at=submitted[source],
+                source_key=source_key,
+                duplicate_of=0 if source != number else entry.duplicate_of,
+            )
+            matched[source] = updated
+            if not entry.source_key:
+                self._migrated_keys[source_key] = number
+                self._queue_repairs.pop(key, None)
+                self._queue_repairs[source_key] = updated
+            elif updated != self._queue.entries[key]:
+                self._queue_repairs[source_key] = updated
+        return matched
+
+    @property
+    def has_queue_repairs(self) -> bool:
+        return bool(self._queue_repairs)
+
     def save_queue(self) -> None:
-        """Persist evaluated metadata and the active boundary before public side effects."""
+        """Persist evaluated metadata and repaired identities before public side effects."""
         with _sheet_operation("save the queue"):
-            changed = [
-                replace(entry)
-                for row, entry in self.queue_entries.items()
-                if entry != self._queue.entries.get(row)
-            ]
-            self._queue.save(changed)
+            changed = dict(self._queue_repairs)
+            for entry in self.queue_entries.values():
+                if entry != self._queue.entries.get(entry.storage_key):
+                    changed[entry.storage_key] = entry
+            self._queue.save(list(changed.values()), migrated_keys=self._migrated_keys)
+            self._queue_repairs.clear()
+            self._migrated_keys.clear()
 
     def _check_rows(self, numbers: list[int], layout: SheetLayout) -> None:
         ranges = self._form.batch_get([f"{n}:{n}" for n in numbers])

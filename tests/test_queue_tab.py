@@ -28,6 +28,7 @@ COLUMNS = [
     "published_at",
     "content_key",
     "duplicate_of",
+    "source_key",
 ]
 RATINGS = {
     "sendability": 4,
@@ -156,7 +157,7 @@ class QueueTabTests(unittest.TestCase):
         )
         self.assertEqual(status, FORM_EDIT)
         self.assertEqual(a["updateCells"]["start"], {"sheetId": 7, "rowIndex": 2, "columnIndex": 0})
-        self.assertEqual(values(a["updateCells"]), [[21, STAMP, "uncertain", 3, *[""] * 9, 0]])
+        self.assertEqual(values(a["updateCells"]), [[21, STAMP, "uncertain", 3, *[""] * 9, 0, ""]])
         self.assertEqual(b["updateCells"]["start"]["rowIndex"], 4)
         self.assertEqual([row[0] for row in values(b["updateCells"])], [19, 23])
         self.assertEqual(queue.entries[18].state, "review")
@@ -203,7 +204,7 @@ class QueueTabTests(unittest.TestCase):
             [META, [*COLUMNS, "private"]],
             [META, COLUMNS, record, ["19", STAMP, "retry", 2]],
             [META, COLUMNS, [], record],
-            [META, COLUMNS, [*record, *[""] * 11]],
+            [META, COLUMNS, [*record, *[""] * 12]],
             [META, LEGACY_COLUMNS, [*record, "", "", "", "", "private"]],
             [META, COLUMNS[:10]],
             [META, [*LEGACY_COLUMNS, ""]],
@@ -295,7 +296,7 @@ class QueueTabTests(unittest.TestCase):
         queue.save([])
         growth, header = self.requests()
         self.assertEqual(
-            growth, {"appendDimension": {"sheetId": 7, "dimension": "COLUMNS", "length": 6}}
+            growth, {"appendDimension": {"sheetId": 7, "dimension": "COLUMNS", "length": 7}}
         )
         self.assertEqual(header["updateCells"]["start"]["rowIndex"], 1)
         self.assertEqual(values(header["updateCells"]), [COLUMNS])

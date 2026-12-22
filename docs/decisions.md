@@ -1,5 +1,15 @@
 # QC decisions and research
 
+## 2026-12-22 · Match queue decisions to submissions after rows move
+
+**Sources and limits.** The Dec 22 publishing run reported no pending work. Read-only inspection found six recent responses in rows 2–7, a saved boundary at row 7, and an older skipped entry recorded against row 7. The preceding runs completed successfully because row filtering happens before model review. The evidence shows that the saved positions no longer lined up with the responses. It does not establish who moved the rows. The migration can recover rows above the old cutoff when their timestamps are parseable and newer than the first stored review. An ambiguous older row stays held for an editor.
+
+**Chosen rule.** Use the timestamp and exact text fingerprint to match queue state. Use current row numbers for writes and verify the source before updating it. Attach legacy records when their stored metadata matches. Preserve confirmed receipts and actual form statuses. Reevaluate recent blank-status rows that the old positions hid through normal moderation, duplicate checks and the existing score floor. An unresolved reservation still blocks automatic publishing until reconciled. No credentials or submission text go into the repository.
+
+**Verification.** [Queue tests](../tests/test_rolling_queue.py) reproduce six missed responses, verify that eligible posts can publish across ordinary batches, and cover shifted historical holds, published receipts and uncertain reservations. Review the normal GitHub Actions logs for recovered candidates, moderation outcomes and confirmed feed receipts.
+
+**Reversal.** Pause the publishing workflow before reverting the queue format. Back up the worksheet and reconcile current statuses, counter, receipts and any outstanding attempts before adapting the metadata to the old schema. Reverting the code alone can leave the older runner unable to read the new column.
+
 ## 2026-12-19 · Hide the Instagram token in Actions logs
 
 **Sources and limits.** The publishing workflow reads the Instagram token from the sheet, so GitHub cannot mask it the way it masks repository secrets. Releases before 2026-12-19 printed a failed trending-music request together with its URL, which contained the token. The affected public run logs were deleted on 2026-12-19. GitHub's [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) send `::add-mask::` to the runner over standard output, once per value per job. Masking only applies to output written after registration. It cannot protect copies made earlier, artifacts or other services' logs.

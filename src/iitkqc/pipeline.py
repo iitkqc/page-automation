@@ -43,9 +43,12 @@ class Pipeline:
         """Return false if a feed publication failed. No eligible work is a normal run."""
         submissions = self.sheet.pending_submissions()
         if not submissions:
+            if self.sheet.has_queue_repairs is True:
+                self.sheet.save_queue()
             print("No pending submissions.")
             return True
 
+        print(f"Pending submissions: {len(submissions)}")
         now = datetime.now(IST)
         entries = self.sheet.queue_entries
         priority = [post for post in submissions if post.force_post]

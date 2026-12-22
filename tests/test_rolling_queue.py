@@ -14,7 +14,7 @@ import gspread
 from iitkqc.editorial.diversity import IST
 from iitkqc.editorial.duplicates import content_key
 from iitkqc.integrations.nvidia import NvidiaReviewer
-from iitkqc.integrations.queue_tab import QUEUE_COLUMNS, QUEUE_TAB
+from iitkqc.integrations.queue_tab import QUEUE_COLUMNS, QUEUE_MARKER, QUEUE_TAB, ROW_NUMBER_COLUMNS
 from iitkqc.integrations.sheets import SubmissionSheet
 from iitkqc.media.renderer import MediaReviewRequired
 from iitkqc.pipeline import Pipeline
@@ -87,6 +87,8 @@ class RollingQueueTests(unittest.TestCase):
                     target.append([""] * len(QUEUE_COLUMNS))
                 for j, cell in enumerate(row["values"], start["columnIndex"]):
                     value = next(iter(cell.get("userEnteredValue", {}).values()), "")
+                    if j == len(target[i]):
+                        target[i].append("")
                     target[i][j] = str(value) if is_form else value
 
     def respond(self, **kwargs):
@@ -116,7 +118,8 @@ class RollingQueueTests(unittest.TestCase):
     def submit(self, score, *, age=0, status="", manual=""):
         text = f"Sample {len(self.rows)}. I went looking for my lab partner and found the whole wing at tea."
         self.ratings[text] = score
-        self.rows.append([(self.now - timedelta(hours=age)).isoformat(), text, status, manual])
+        stamp = self.now - timedelta(hours=age) + timedelta(seconds=len(self.rows))
+        self.rows.append([stamp.isoformat(), text, status, manual])
         return len(self.rows)
 
     def batch(self, limit=2, *, success=True):
@@ -130,7 +133,9 @@ class RollingQueueTests(unittest.TestCase):
 
     def entry(self, number):
         return next(
-            dict(zip(QUEUE_COLUMNS, row, strict=True)) for row in self.queue[2:] if row[0] == number
+            dict(zip(QUEUE_COLUMNS, row, strict=True))
+            for row in reversed(self.queue[2:])
+            if row[0] == number
         )
 
     def test_carry_across_newer_statuses_without_reviving_old_rows(self):
@@ -150,6 +155,73 @@ class RollingQueueTests(unittest.TestCase):
         self.assertEqual(self.rows[0][4], "14")
         self.assertEqual(self.batch(), [])
         self.assertNotIn("my lab partner", str(self.queue) + self.logs.getvalue())
+
+    def test_archiving_reused_rows_recovers_six_new_unreviewed_submissions(self):
+        old_submit = (self.now - timedelta(days=2)).isoformat()
+        old_review = (self.now - timedelta(days=1)).isoformat()
+        self.queue = [
+            [QUEUE_MARKER, 0, 7],
+            ROW_NUMBER_COLUMNS.copy(),
+            *[[row, old_submit, "skipped", 0, old_review] for row in (7, 8, 9, 10)],
+        ]
+        self.book.worksheet.side_effect = None
+        self.book.worksheet.return_value = Mock(id=27, row_count=100, col_count=26)
+        self.book.worksheet.return_value.get_all_values.side_effect = lambda **kw: deepcopy(
+            self.queue
+        )
+        recovered = [self.submit(score) for score in (None, 48.75, 85, 50, 70, 90)]
+        self.assertCountEqual(self.batch(), [4, 6])
+        self.assertEqual(self.request.call_count, 6)
+        self.assertEqual(self.batch(), [7])
+        self.assertEqual(self.request.call_count, 2)
+        self.assertEqual(self.batch(), [])
+        self.request.assert_not_called()
+        self.assertEqual(
+            [self.entry(row)["state"] for row in recovered],
+            [
+                "skipped",
+                "skipped",
+                "published",
+                "review",
+                "published",
+                "published",
+            ],
+        )
+        self.assertEqual(
+            [self.rows[row - 1][2] for row in recovered], ["0", "0", "1", "", "1", "1"]
+        )
+        self.assertEqual(self.rows[0][4], "15")
+        self.assertEqual(self.queue[1], QUEUE_COLUMNS)
+
+    def test_moved_historical_hold_and_receipt_do_not_apply_to_reused_row_numbers(self):
+        self.submit(90)
+        self.submit(75, status="0")
+        self.submit(50)
+        published = self.submit(85)
+        self.assertEqual(self.batch(), [published])
+        timestamp, text, *_ = self.rows[published - 1]
+        self.rows[1:5] = self.rows[3:5] + self.rows[1:3]
+        newest = self.submit(80)
+        self.assertEqual(self.batch(), [newest])
+        self.assertEqual(self.entry(2)["state"], "review")
+        self.assertEqual(self.entry(3)["state"], "published")
+        self.assertEqual(self.entry(4)["state"], "historical")
+        self.assertEqual(self.rows[3][2], "")
+        self.assertEqual(self.rows[2][:3], [timestamp, text, "1"])
+        self.assertEqual(self.batch(), [])
+
+    def test_uncertain_publication_cannot_be_reconciled_by_a_reused_row(self):
+        unresolved = self.submit(85)
+        self.poster.publish_confession.return_value = False
+        self.poster.publication_uncertain = True
+        with self.assertRaises(RuntimeError):
+            self.batch()
+        self.submit(85, status="1")
+        self.rows[1], self.rows[2] = self.rows[2], self.rows[1]
+        with self.assertRaisesRegex(RuntimeError, "read submissions"):
+            self.batch()
+        self.poster.publish_confession.assert_not_called()
+        self.assertEqual(self.rows[unresolved][2], "")
 
     def test_exact_cutoffs_held_rows_do_not_compete_and_manual_needs_fresh_approval(self):
         low, held, near, eligible = [self.submit(score, age=35) for score in (48.75, 50, 63.75, 65)]
@@ -254,7 +326,7 @@ class RollingQueueTests(unittest.TestCase):
         self.poster.publish_confession.side_effect = None
         self.assertEqual(len(self.batch()), 2)
         self.assertEqual(self.request.call_count, 2)
-        self.assertEqual(self.entry(valid[-1])["state"], "published")
+        self.assertEqual(self.entry(valid[0])["state"], "published")
         self.batch()
         self.batch()
         self.assertTrue(all(self.entry(number)["state"] == "published" for number in valid))
@@ -271,7 +343,7 @@ class RollingQueueTests(unittest.TestCase):
             if attempt > 1:
                 self.request.assert_not_called()
         self.assertEqual(len(self.batch()), 2)
-        self.assertEqual(self.entry(others[-1])["state"], "published")
+        self.assertEqual(self.entry(others[0])["state"], "published")
 
     def test_editing_a_failed_submission_starts_a_new_review_and_attempt_count(self):
         item = self.submit(85)
@@ -427,6 +499,7 @@ class RollingQueueTests(unittest.TestCase):
             self.batch()
         self.rows[first - 1][2] = "1"
         self.rows[0][4] = "13"
+        self.assertEqual(self.batch(), [])
         self.rows[first - 1][1] = "Edited after manual reconciliation."
         self.poster.publish_confession.return_value = True
         self.poster.publication_uncertain = False

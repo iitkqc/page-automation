@@ -16,6 +16,7 @@ from iitkqc.integrations.queue_tab import (
     QUEUE_COLUMNS,
     QUEUE_MARKER,
     QUEUE_TAB,
+    ROW_NUMBER_COLUMNS,
     QueueEntry,
 )
 from iitkqc.integrations.sheets import SubmissionSheet, submission_time
@@ -301,7 +302,7 @@ class FormTests(unittest.TestCase):
         self.assertNotIn(post.text, str(self.book.batch_update.call_args))
 
         self.assertEqual(self.reader.pending_submissions(), [])
-        self.assertEqual(self.reader._queue.entries[2], receipt)
+        self.assertEqual(self.reader._queue.entries[receipt.source_key], receipt)
         self.assertEqual(self.reader.published_content, {receipt.content_key: 2})
         self.assertEqual(self.reader.published_texts, [(2, post.text)])
 
@@ -328,7 +329,7 @@ class FormTests(unittest.TestCase):
                 self.reader.record_post(post, media_id="179000123")
         self.book.batch_update.assert_called_once()
         self.assertEqual(self.reader.queue_entries, previous)
-        self.assertEqual(self.reader._queue.entries, previous)
+        self.assertEqual(list(self.reader._queue.entries.values()), list(previous.values()))
         self.assertEqual(self.header[4], "8")
         self.assertEqual(self.form.get_all_values.return_value[1][2:], ["", "1"])
         self.assertEqual(self.reader.published_content, {})
@@ -362,11 +363,23 @@ class FormTests(unittest.TestCase):
         self.queue.col_count = len(QUEUE_COLUMNS)
         self.queue.get_all_values.return_value = [
             [QUEUE_MARKER, 0, 5],
-            QUEUE_COLUMNS,
-            list(astuple(QueueEntry(3, "", "published", content_key=content_key(saved_source)))),
-            list(astuple(QueueEntry(4, "", "published", content_key=content_key("old source")))),
-            list(astuple(QueueEntry(99, "", "published", content_key=content_key(absent_source)))),
-            list(astuple(QueueEntry(6, "", "skipped", content_key=content_key("skipped source")))),
+            ROW_NUMBER_COLUMNS,
+            list(
+                astuple(QueueEntry(3, "", "published", content_key=content_key(saved_source)))[:-1]
+            ),
+            list(
+                astuple(QueueEntry(4, "", "published", content_key=content_key("old source")))[:-1]
+            ),
+            list(
+                astuple(QueueEntry(99, "", "published", content_key=content_key(absent_source)))[
+                    :-1
+                ]
+            ),
+            list(
+                astuple(QueueEntry(6, "", "skipped", content_key=content_key("skipped source")))[
+                    :-1
+                ]
+            ),
         ]
         self.form.get_all_values.return_value = [
             self.header,
@@ -589,7 +602,6 @@ class FormTests(unittest.TestCase):
         self.book.worksheets.assert_not_called()
         archive.row_values.assert_not_called()
         archive.batch_get.assert_not_called()
-        self.form.col_values.assert_not_called()
         self.book.batch_update.assert_not_called()
 
     def test_cross_sheet_history_resets_on_each_read_including_no_pending_work(self):
@@ -655,12 +667,12 @@ class FormTests(unittest.TestCase):
         self.queue.get_all_values.return_value = [
             [QUEUE_MARKER, 0, 4],
             LEGACY_QUEUE_COLUMNS,
-            [2, "", "uncertain", 2, "", "", "", "reserved"],
+            [2, "2026-12-19T17:00:00+05:30", "uncertain", 2, "", "", "", "reserved"],
             [4, "", "retry", 3, "", 75, "campus_life", "saved token"],
         ]
         self.form.get_all_values.return_value = [
             self.header,
-            ["a", "unresolved source"],
+            ["2026-12-19T17:00:00+05:30", "unresolved source"],
             ["b", "before boundary"],
             ["c", "pending retry"],
             ["d", "already published", "1"],
@@ -679,8 +691,11 @@ class FormTests(unittest.TestCase):
         self.assertEqual(self.queue.col_count, len(QUEUE_COLUMNS))
         self.assertEqual(self.queue.get_all_values.return_value[0], [QUEUE_MARKER, 0, 4])
         self.assertEqual(self.queue.get_all_values.return_value[1], QUEUE_COLUMNS)
-        self.assertEqual(self.reader._queue.entries[2].attempts, 2)
-        self.assertEqual(self.reader._queue.entries[2].state, "uncertain")
+        reconciled = next(
+            entry for entry in self.reader._queue.entries.values() if entry.row_num == 2
+        )
+        self.assertEqual(reconciled.attempts, 2)
+        self.assertEqual(reconciled.state, "published")
 
     def test_skipped_rows_only_update_status(self):
         self.reader.mark_skipped([])
