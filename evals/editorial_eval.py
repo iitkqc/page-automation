@@ -41,6 +41,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,7 @@ from pydantic import ValidationError
 
 from iitkqc.editorial.diversity import EXCEPTIONAL_SCORE, QUALITY_FLOOR, REVIEW_FLOOR
 from iitkqc.editorial.topics import IITK_CONTENT_CATEGORIES
-from iitkqc.models import Confession, ConfessionSelectionResponse
+from iitkqc.models import Confession, ConfessionSelectionResponse, ModerationResponse
 
 FIXTURE = Path(__file__).with_name("representative.json")
 DIMENSIONS = (
@@ -212,6 +213,12 @@ def load_cases(path: Path) -> list[Case]:
     return cases
 
 
+def input_digest(cases: list[Case]) -> str:
+    """Bind a private report to the text, IDs and order actually evaluated."""
+    manifest = [(case.source_id, case.text) for case in cases]
+    return sha256(json.dumps(manifest, ensure_ascii=False).encode()).hexdigest()
+
+
 def plan(cases: list[Case], options: Options) -> dict:
     options.validate()
     if not 1 <= len(cases) <= MAX_RECORDS:
@@ -222,6 +229,7 @@ def plan(cases: list[Case], options: Options) -> dict:
         "schema_version": 1,
         "mode": "plan",
         "records": len(cases),
+        "input_digest": input_digest(cases),
         "passes": options.passes,
         "batch_size": options.batch_size,
         "order": options.order,
@@ -590,8 +598,17 @@ def evaluate(cases: list[Case], reviewer: Any, options: Options) -> dict:
                 call["cause_type"] = type(cause).__name__
             validation = exc if isinstance(exc, ValidationError) else cause
             if isinstance(validation, ValidationError):
-                call["schema_error_types"] = sorted(
-                    {error["type"] for error in validation.errors(include_input=False)}
+                errors = validation.errors(include_input=False)
+                call["schema_error_types"] = sorted({error["type"] for error in errors})
+                schema = (
+                    ModerationResponse if stage == "moderation" else ConfessionSelectionResponse
+                )
+                call["schema_error_fields"] = sorted(
+                    {
+                        loc[0]
+                        for error in errors
+                        if (loc := error["loc"]) and loc[0] in schema.model_fields
+                    }
                 )
             if ledger and ledger.exhausted:
                 stop_reason = "api_request_budget_exhausted"

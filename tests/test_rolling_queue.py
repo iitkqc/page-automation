@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 import gspread
 
+from iitkqc.editorial.cadence import decide_cadence
 from iitkqc.editorial.diversity import IST
 from iitkqc.editorial.duplicates import content_key
 from iitkqc.integrations.nvidia import NvidiaReviewer
@@ -20,6 +21,7 @@ from iitkqc.media.renderer import MediaReviewRequired
 from iitkqc.pipeline import Pipeline
 
 RATINGS = {
+    41.25: (2, 2, 1, 1, 2),
     48.75: (1, 2, 3, 2, 3),
     50: (2, 2, 2, 2, 2),
     63.75: (2, 3, 3, 3, 2),
@@ -122,12 +124,13 @@ class RollingQueueTests(unittest.TestCase):
         self.rows.append([stamp.isoformat(), text, status, manual])
         return len(self.rows)
 
-    def batch(self, limit=2, *, success=True):
+    def batch(self, limit=2, *, success=True, cadence=None):
         self.request.reset_mock()
         self.poster.publish_confession.reset_mock()
         sheet = SubmissionSheet("offline", "offline.json")
         self.assertEqual(
-            Pipeline(sheet, self.poster, NvidiaReviewer(), limit, False).run(), success
+            Pipeline(sheet, self.poster, NvidiaReviewer(), limit, False, cadence=cadence).run(),
+            success,
         )
         return [call.args[0].row_num for call in self.poster.publish_confession.call_args_list]
 
@@ -137,6 +140,46 @@ class RollingQueueTests(unittest.TestCase):
             for row in reversed(self.queue[2:])
             if row[0] == number
         )
+
+    def test_paced_selection_prefers_standard_quality_and_then_uses_the_safe_fallback(self):
+        ordinary = self.submit(63.75, age=24)
+        strong = self.submit(65)
+        unsafe = self.submit(None)
+        cadence = decide_cadence(self.now, [])
+        self.assertEqual(self.batch(cadence=cadence), [strong])
+        self.assertEqual(self.entry(ordinary)["state"], "review")
+        self.assertEqual(self.entry(unsafe)["state"], "skipped")
+        later_slot = decide_cadence(self.now, [self.now - timedelta(hours=3)])
+        self.assertEqual(self.batch(cadence=later_slot), [ordinary])
+        self.request.assert_not_called()
+
+    def test_drought_does_not_make_a_sub_50_post_eligible(self):
+        weak = self.submit(41.25)
+        ordinary = self.submit(50)
+        drought = decide_cadence(self.now, [self.now - timedelta(hours=72)])
+        self.assertEqual(self.batch(cadence=drought), [ordinary])
+        self.assertEqual(self.entry(weak)["state"], "skipped")
+
+    def test_review_filters_a_reserve_and_stages_at_most_one(self):
+        def arrive(*, keep_one):
+            self.assertFalse(keep_one)
+            self.submit(None)
+            return True
+
+        drought = decide_cadence(self.now, [self.now - timedelta(hours=100)])
+        with patch.object(SubmissionSheet, "stage_reserve", side_effect=arrive) as stage:
+            self.assertEqual(self.batch(cadence=drought), [])
+        stage.assert_called_once_with(keep_one=False)
+        self.assertEqual(self.entry(2)["state"], "skipped")
+
+    def test_no_reserve_or_evaluation_during_cadence_hold(self):
+        self.submit(85)
+        cadence = decide_cadence(self.now, [self.now - timedelta(minutes=2)])
+        with patch.object(SubmissionSheet, "stage_reserve") as stage:
+            self.assertEqual(self.batch(cadence=cadence), [])
+        stage.assert_not_called()
+        self.request.assert_not_called()
+        self.assertEqual(self.queue, [])
 
     def test_carry_across_newer_statuses_without_reviving_old_rows(self):
         historical = self.submit(90)

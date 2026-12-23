@@ -19,8 +19,8 @@ Tests use synthetic submissions and simulated services. No account credentials a
 ## How a batch works
 
 1. The runner checks manual picks first. A priority flag bypasses ranking. Every submission still needs individual safety approval.
-2. If space remains, the reviewer considers up to five regular submissions. One safe confession scoring at least 65 can publish. The private `QC Queue` tab retains eligible runners-up and stores validated review results for unchanged submissions.
-3. Waiting time adds a small priority bonus after the quality threshold. Recent topics and the time of day can break close calls. A run attempts up to two feed posts, with fewer attempts for small batches.
+2. The reviewer considers up to five regular submissions. It prefers safe entries scoring at least 65 and can use a guarded 50-point fallback while the daily target is still open. The private `QC Queue` tab retains runners-up and stores validated review results for unchanged submissions.
+3. The runner checks actual Instagram feed timestamps before each run. It attempts one feed post per run, with a daytime window, two hours between posts, and a cap of three each day. Reviewed reserve entries can fill empty slots.
 4. The renderer keeps the ending intact. An optional caption can add context. Media that cannot be rendered completely goes to review. Repeated publication failures also go to review so other submissions can progress.
 5. After Instagram confirms publication, the runner records the post number, row status and queue state together. An uncertain publication stops subsequent runs until an operator reconciles Instagram and Sheets. Cleanup removes only the Cloudinary uploads created by that run.
 

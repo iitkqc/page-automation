@@ -3,11 +3,11 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from iitkqc.editorial.cadence import DAILY_TARGET, CadenceDecision, cadence_allows_score
 from iitkqc.editorial.captions import caption_key
 from iitkqc.editorial.diversity import (
     HISTORY_SIZE,
     IST,
-    QUALITY_FLOOR,
     RankedPost,
     choose_next,
     close_contenders,
@@ -35,16 +35,30 @@ class Pipeline:
     max_posts: int = 2
     diversity: bool = True
     memory: FeedMemory = field(default_factory=lambda: FeedMemory(None))
+    cadence: CadenceDecision | None = None
 
     def __post_init__(self) -> None:
-        self.max_posts = max(1, min(self.max_posts, 2))
+        self.max_posts = 1 if self.cadence is not None else max(1, min(self.max_posts, 2))
 
     def run(self) -> bool:
         """Return false if a feed publication failed. No eligible work is a normal run."""
+        if self.cadence is not None and not self.cadence.can_publish:
+            print(
+                f"Cadence hold. Reason={self.cadence.reason} posts_today={self.cadence.posts_today}"
+            )
+            return True
+        return self._run(
+            allow_reserve=self.cadence is not None and self.cadence.posts_today < DAILY_TARGET
+        )
+
+    def _run(self, *, allow_reserve: bool) -> bool:
         submissions = self.sheet.pending_submissions()
         if not submissions:
             if self.sheet.has_queue_repairs is True:
                 self.sheet.save_queue()
+            if allow_reserve and self._stage_reserve():
+                print("Staged one reserve submission for fresh review.")
+                return self._run(allow_reserve=False)
             print("No pending submissions.")
             return True
 
@@ -126,9 +140,14 @@ class Pipeline:
                 published_content=published,
                 published_texts=[*history, *((post.row_num, post.text) for post in manual)],
                 unverified_content=unverified,
+                cadence=self.cadence,
             )
 
         self.sheet.save_queue()
+        skipped = [*manual_skipped, *selection.skipped]
+        if self.cadence is not None and not 9 <= datetime.now(IST).hour < 21:
+            print("The posting window closed during review.")
+            return True
         if manual or selection.ranked:
             attempted, successful = self.publish_batch(
                 manual, selection.ranked, regular_slots=selection.limit
@@ -137,13 +156,22 @@ class Pipeline:
                 print("No posts succeeded. Leaving the batch pending.")
                 return False
             complete = attempted == successful
-        else:
-            self._share_summary(selection.candidates)
-            complete = True
+            if skipped:
+                self.sheet.mark_skipped(skipped)
+            return complete
 
-        if skipped := [*manual_skipped, *selection.skipped]:
+        if skipped:
             self.sheet.mark_skipped(skipped)
-        return complete
+        if allow_reserve and self._stage_reserve():
+            print("Staged one reserve submission for fresh review.")
+            return self._run(allow_reserve=False)
+        self._share_summary(selection.candidates)
+        return True
+
+    def _stage_reserve(self) -> bool:
+        if self.cadence is None or not 9 <= datetime.now(IST).hour < 21:
+            return False
+        return self.sheet.stage_reserve(keep_one=not self.cadence.drought)
 
     def _share_summary(self, candidates: list[Confession]) -> None:
         text = review_summary(candidates)
@@ -249,7 +277,7 @@ class Pipeline:
         ):
             raise RuntimeError("Cannot publish a submission without moderation approval.")
 
-        if any(item.score.weighted_score < QUALITY_FLOOR for item in remaining):
+        if any(not cadence_allows_score(item.score, self.cadence) for item in remaining):
             raise RuntimeError("Cannot automatically publish a below-threshold submission.")
 
         recent, writable = self._history()

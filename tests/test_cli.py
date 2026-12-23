@@ -28,6 +28,12 @@ class TokenTests(unittest.TestCase):
         self.sheet.set_instagram_access_token.assert_called_once_with("renewed")
         self.assertEqual(self.poster.access_token, "renewed")
 
+    def test_backup_run_retains_the_monthly_refresh_for_primary_runs(self):
+        os.environ["QC_REFRESH_TOKEN"] = "false"
+        configure_token(self.sheet, self.poster, datetime(2026, 1, 28))
+        self.poster.refresh_instagram_access_token.assert_not_called()
+        self.assertEqual(self.poster.access_token, "from-sheet")
+
     def test_failed_refresh_cannot_replace_a_token_with_empty_text(self):
         self.poster.refresh_instagram_access_token.return_value = ""
         with self.assertRaises(RuntimeError):
@@ -83,8 +89,6 @@ class CommandTests(unittest.TestCase):
         self.reader.assert_not_called()
 
     def test_configuration_fails_before_creating_clients(self):
-        os.environ["MAX_CONFESSION_PER_RUN"] = "invalid"
-        self.assertEqual(main(["publish"]), 1)
         del os.environ["NVIDIA_API_KEY"]
         self.assertEqual(main(["publish"]), 1)
         self.assertIn("NVIDIA_API_KEY", self.errors.getvalue())

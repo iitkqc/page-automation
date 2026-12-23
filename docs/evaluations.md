@@ -27,6 +27,34 @@ Repeated passes report changes in safety decisions, score dispersion and crossin
 
 Fix the candidate set, pass count, batch composition, ordering and request budget before a comparison starts. Evaluation used to support a production nomination should match production batch composition, including singleton scoring when applicable. Deliberate singleton-versus-batched comparisons are diagnostic and must report both conditions, all completed observations and errors. Do not repeatedly retry low scores until a candidate passes or replace its production decision with the highest diagnostic score. Keep the existing thresholds and manual flags unchanged during the investigation.
 
+## Compare scores against Instagram outcomes
+
+Export published media and available Insights to a private directory. Use separate leaderboards for reach, shares and likes. Keep missing values distinct from zero. Record the snapshot date and use posts with enough time to accumulate engagement. Reach is a distribution outcome. Shares and likes per 1,000 accounts reached give separate measures of response among the audience reached.
+
+Build matched pairs before seeing model scores. Match on calendar month and format. When comparing shares or likes, also match approximate reach and use the rate as the outcome. Choose ordinary comparisons from the middle of the cohort. Deduplicate source posts and reserve later months for evaluation. Match to the original confession when available. For a benchmark transcribed from media, remove the page header, post number and pagination. Inspect incomplete text, especially videos that reveal different sentences, before including it.
+
+Generate leaderboards and pairs from the exporter’s `snapshot_utc` and `media` fields with:
+
+```sh
+uv run --frozen python -m evals.engagement_dataset /private/instagram-export.json \
+  --holdout-from 2026-09 --output /private/qc-pairs.json
+```
+
+The pair file has a `pilot` list. Each pair has `metric` (`shares`, `likes` or `reach`), `split` (`development` or `held_out`), and `leader` and `control` objects with matching media `id` strings. Use an `--all` flag to read `pairs` instead. Build the editorial input as a separately shuffled JSON list of `id` and `text` records. The model receives only the text and a batch-local index. Keep outcomes, format, dates and rankings in the matching file.
+
+```sh
+uv run --frozen python -m evals.editorial_eval /private/qc-inputs.json \
+  --live --passes 1 --batch-size 5 --max-calls 160 \
+  --output /private/qc-model-report.json
+uv run --frozen python -m evals.engagement_eval /private/qc-pairs.json \
+  /private/qc-inputs.json /private/qc-model-report.json \
+  --output /private/qc-engagement-report.json
+```
+
+The input digest prevents joining ratings to a reordered or edited input. The outcome report counts coverage, unavailable results and safety exclusions before reporting ranking accuracy. Ties count as half a win. It also shows whether the existing 65-point floor would admit either, both or neither, alongside a sensitivity check at nearby floors. Equal weights, sendability alone and a sendability-plus-relatability rubric are fixed comparisons calculated from the same model ratings. They assess what reweighting would do to these ratings. A new prompt or model requires another model run.
+
+A prospective improvement needs both usable coverage and consistent gains on chronological held-out pairs. Evaluate shares and likes separately, compare eligibility at the same quality floor and preserve a dedicated safety evaluation. Historical likes and shares reflect topic, timing, distribution and presentation, and the sample contains published posts only. Keep these reports private and leave the deployed rubric in place when the evidence is sparse or mixed.
+
 ## Production verification
 
 Local duplicate checks should cover every recognized source tab. Live model checks can use a bounded, explicitly described sample: current inbox entries, recent and older skipped archive entries, known published rows and legacy rows with unknown status. Do not mistake the number of locally inspected rows for the number of model-reviewed cases. Historical entries with unknown publication status must never be automatically revived for a publishing test.

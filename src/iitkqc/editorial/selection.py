@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 
+from iitkqc.editorial.cadence import CadenceDecision, cadence_allows_score
 from iitkqc.editorial.diversity import (
     EXCEPTIONAL_SCORE,
     QUALITY_FLOOR,
@@ -40,6 +41,7 @@ def select_regular(
     published_content: dict[str, int] | None = None,
     published_texts: list[tuple[int, str]] | None = None,
     unverified_content: dict[str, int] | None = None,
+    cadence: CadenceDecision | None = None,
 ) -> Selection:
     """Local exclusions and retained review holds use no model slots."""
     published = published_content or {}
@@ -65,7 +67,12 @@ def select_regular(
         ):
             continue
         score = reviewer.cache.restore(post, entry.token) if entry.token else None
-        if score is not None and entry.state == "review" and score.weighted_score >= REVIEW_FLOOR:
+        if (
+            score is not None
+            and entry.state == "review"
+            and entry.decision in {"", "quality_review"}
+            and not cadence_allows_score(score, cadence)
+        ):
             continue
         if (
             entry.state == "review"
@@ -119,6 +126,7 @@ def select_regular(
         entries[post.row_num].token = reviewer.cache.encode(post, score)
 
     ranked = []
+    fallback = []
     skipped = []
     submitted = {}
     for index, post in enumerate(candidates, 1):
@@ -146,6 +154,10 @@ def select_regular(
         elif score.weighted_score < QUALITY_FLOOR:
             entry.state = "review"
             entry.decision = "quality_review"
+            if cadence_allows_score(score, cadence):
+                fallback.append(RankedPost(post, score.model_copy(update={"id": index})))
+                if entry.submitted_at:
+                    submitted[number] = datetime.fromisoformat(entry.submitted_at)
         else:
             entry.state = "ready"
             entry.decision = "ready"
@@ -153,6 +165,7 @@ def select_regular(
             if entry.submitted_at:
                 submitted[number] = datetime.fromisoformat(entry.submitted_at)
 
+    ranked = ranked or fallback
     limit = regular_limit(size, ranked)
     if size == 3 and limit == 2:
         ranked = [item for item in ranked if item.score.weighted_score >= EXCEPTIONAL_SCORE]

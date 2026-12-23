@@ -14,34 +14,25 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 
 ## What happens on each run
 
-1. The safety prompt considers the original text, including identifying clues, before a submission can compete. Approved `Post = 1` rows get priority in sheet order and receive a fresh safety check on every attempt. Rejected priority rows stay pending. The runner skips repeated text within a run after normalizing case and whitespace.
-2. If slots remain, the runner considers up to five of the oldest open regular entries. The 60-character minimum still applies. Local short-text and duplicate exclusions do not use model-review slots; the local scan is capped at 50 rows. All recognized source tabs contribute published or unverified history for duplicate checks. Valid cached review holds and retained operational holds do not occupy this window. The private `QC Queue` tab retains good runners-up across runs, including when newer rows have already been published.
+1. The safety prompt considers the original text, including identifying clues, before a submission can compete. Approved `Post = 1` rows get priority in sheet order and receive a fresh safety check on every attempt. Rejected priority rows are recorded as skipped after processing. The runner skips repeated text within a run after normalizing case and whitespace.
+2. If slots remain, the runner considers up to five of the oldest open regular entries. The 60-character minimum still applies. Local short-text and duplicate exclusions do not use model-review slots; the local scan is capped at 50 rows. All recognized source tabs contribute published or unverified history for duplicate checks. Cached quality holds enter the window only when they qualify for the daily fallback. Operational holds stay outside it. The private `QC Queue` tab retains good runners-up across runs, including when newer rows have already been published.
 3. An unchanged regular entry can reuse its approved moderation metadata and ratings. The cache is bound to exact text, timestamp, source row, priority flag, model, prompts, approval schema and NVIDIA credential. For an entry open to automatic review, an edit or invalid token requires a fresh safety check and score. One ranking call receives only newly approved text and temporary IDs. A public rejection Story, if proposed, gets a separate safety check on its combined text.
 4. The model returns five integers from 0 to 4 per entry. [Python](../src/iitkqc/models.py) multiplies each by its percentage weight, adds the results and divides by four. For example, `[4, 3, 4, 3, 4]` earns `91.25/100`. The raw score determines eligibility before any age bonus. The runner logs winning ratings without including submission text in the score log. The private queue retains every completed score and its five ratings, including low scores, plus the exclusion or hold decision. Moderation failures have no quality score.
 5. Missing, duplicate or invalid ratings and ambiguous approvals stop publication and leave the batch pending. Eligible entries that lose a close selection remain ready. Unsafe, duplicate, short or below-threshold regular entries become skipped after processing completes. A failed publication consumes one attempt and keeps its record for retry or review.
 
 | Raw score | Regular selection |
 | --- | --- |
-| 85–100 | Exceptional and eligible |
-| 75 to below 85 | Strong and eligible |
-| 65 to below 75 | Eligible |
-| 50 to below 65 | Hold for editorial review |
+| 85–100 | Exceptional and preferred |
+| 75 to below 85 | Strong and preferred |
+| 65 to below 75 | Preferred |
+| 50 to below 65 | Fallback when the daily count is below two, no preferred candidate is ready, and both sendability and relatability are at least 2 of 4 |
 | Below 50 | Skip |
 
-These thresholds are initial editorial choices. They have not been calibrated against QC's live reach. Safety remains mandatory at every quality level. An explicit manual priority flag can bypass the automatic quality threshold after fresh safety approval.
-
-| Distinct regular entries in the selected window | Maximum regular attempts |
-| --- | --- |
-| 0 | 0 |
-| 1 or 2 | 1 |
-| 3 | 1, or 2 when both selected posts score at least 85 |
-| 4 or 5 | 2 |
-
-Duplicates and entries shorter than 60 characters do not increase the batch size. Rejected entries may reduce the number actually eligible. Manual attempts and `MAX_CONFESSION_PER_RUN` share the same overall limit of two. Three eligible entries can therefore take multiple posting opportunities even when all would make acceptable posts.
+Safety approval remains mandatory at every score. Manual priority can bypass automatic scoring after fresh safety review. A preferred eligible entry always ranks ahead of fallback entries. The runner attempts one feed post per invocation and uses Instagram's confirmed publication times to pace the feed. See [scheduling and reserve](operations.md#run-a-live-batch).
 
 ## Waiting-time priority
 
-Only entries scoring at least 65 receive an age bonus. Their raw score remains unchanged for reporting.
+Eligible entries receive an age bonus within their quality tier. Their raw score remains unchanged for reporting.
 
 | Time since submission | Priority bonus |
 | --- | --- |
@@ -60,7 +51,7 @@ Before each regular attempt the [local selector](../src/iitkqc/editorial/diversi
 
 Only successful automation posts, including priority picks, enter the three-topic history. The runner creates a separate `QC feed history` worksheet automatically. If that tab is unavailable, empty or unfamiliar, it tries the optional Mem0 topic backup, then relies on current-run successes. The main form, publication queue and Instagram token still come from Sheets. Mem0 has no role in approvals or retry state.
 
-The [decision log](decisions.md) records exact rules, sources and checks. Set `ENABLE_FEED_DIVERSITY=false` locally or the corresponding Actions repository variable to use quality and age priority without topic or time preferences. The GitHub schedule still requests 09:37, 13:07 and 18:07 IST, and starts can be delayed. An external scheduler remains a separate phase.
+The [decision log](decisions.md) records exact rules, sources and checks. Set `ENABLE_FEED_DIVERSITY=false` locally or the corresponding Actions repository variable to use quality and age priority without topic or time preferences. The [operations guide](operations.md#run-a-live-batch) lists the scheduled checks and cadence limits.
 
 ## Optional captions
 

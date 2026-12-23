@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from dotenv import load_dotenv
 
+from iitkqc.editorial.cadence import decide_cadence
 from iitkqc.editorial.diversity import IST
 from iitkqc.integrations.instagram import InstagramPoster
 from iitkqc.integrations.memory import FeedMemory
@@ -49,7 +50,7 @@ def configure_token(sheet: SubmissionSheet, poster: InstagramPoster, today: date
         raise RuntimeError("Missing Instagram token")
     hide_in_actions_log(token)
     poster.access_token = token
-    if today.day == 28:
+    if today.day == 28 and os.getenv("QC_REFRESH_TOKEN", "true") != "false":
         refreshed = poster.refresh_instagram_access_token()
         if not refreshed:
             raise RuntimeError("Instagram token refresh failed")
@@ -67,28 +68,29 @@ def main(argv: list[str] | None = None) -> int:
     if missing:
         print("Missing configuration:", ", ".join(missing), file=sys.stderr)
         return 1
-    try:
-        limit = int(os.getenv("MAX_CONFESSION_PER_RUN") or 2)
-    except ValueError:
-        print("MAX_CONFESSION_PER_RUN must be an integer.", file=sys.stderr)
-        return 1
-
     stage = "client setup"
     try:
         sheet = SubmissionSheet(os.environ["GOOGLE_SHEET_URL"])
         poster = InstagramPoster()
-        app = Pipeline(
-            sheet,
-            poster,
-            NvidiaReviewer(),
-            max_posts=limit,
-            diversity=os.getenv("ENABLE_FEED_DIVERSITY", "").strip().lower() != "false",
-            memory=FeedMemory(os.getenv("MEM0_API_KEY")),
-        )
         stage = "Instagram token setup"
-        configure_token(sheet, poster, datetime.now(IST))
-        stage = "batch processing"
         try:
+            configure_token(sheet, poster, datetime.now(IST))
+            stage = "feed cadence check"
+            feed_times = poster.recent_feed_times()
+            cadence = decide_cadence(datetime.now(IST), feed_times)
+            if cadence.drought:
+                print(
+                    f"Feed gap alert. Last confirmed post={cadence.last_published_at.isoformat()}"
+                )
+            app = Pipeline(
+                sheet,
+                poster,
+                NvidiaReviewer(),
+                diversity=os.getenv("ENABLE_FEED_DIVERSITY", "").strip().lower() != "false",
+                memory=FeedMemory(os.getenv("MEM0_API_KEY")),
+                cadence=cadence,
+            )
+            stage = "batch processing"
             return 0 if app.run() else 1
         finally:
             poster.uploads.cleanup()

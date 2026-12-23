@@ -7,6 +7,7 @@ import os
 import shutil
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -15,6 +16,7 @@ from gspread.utils import rowcol_to_a1
 from PIL import Image
 
 from iitkqc.cli import REQUIRED, main
+from iitkqc.editorial.diversity import IST
 from iitkqc.integrations.queue_tab import QUEUE_TAB
 
 
@@ -29,7 +31,10 @@ class OfflineBatchTests(unittest.TestCase):
         )
         self.enterContext(patch.dict(os.environ, env, clear=True))
         self.enterContext(patch("iitkqc.cli.load_dotenv"))
-        self.enterContext(patch("iitkqc.cli.datetime")).now.return_value.day = 17
+        clock = self.enterContext(patch("iitkqc.cli.datetime")).now
+        pipeline_clock = self.enterContext(patch("iitkqc.pipeline.datetime")).now
+        first = datetime(2026, 12, 17, 12, 30, tzinfo=IST)
+        clock.return_value = pipeline_clock.return_value = first
         self.enterContext(patch("iitkqc.integrations.instagram.time.sleep"))
         auth = self.enterContext(patch("gspread.service_account_from_dict"))
         book = auth.return_value.open_by_url.return_value
@@ -106,7 +111,22 @@ class OfflineBatchTests(unittest.TestCase):
 
         self.enterContext(patch("cloudinary.uploader.upload", side_effect=upload))
         cleanup = self.enterContext(patch("cloudinary.api.delete_resources_by_asset_ids"))
-        self.enterContext(patch("requests.get")).return_value.json.return_value = {"audio": []}
+
+        def get(url, **kwargs):
+            if url.endswith("/me/media"):
+                payload = {"data": []}
+                if clock.return_value != first:
+                    payload["data"].append(
+                        {
+                            "media_product_type": "REELS",
+                            "timestamp": first.isoformat(),
+                        }
+                    )
+            else:
+                payload = {"audio": []}
+            return Mock(**{"json.return_value": payload})
+
+        self.enterContext(patch("requests.get", side_effect=get))
         post = self.enterContext(patch("requests.post"))
         post.side_effect = [
             Mock(**{"json.return_value": {"id": key}})
@@ -114,8 +134,10 @@ class OfflineBatchTests(unittest.TestCase):
         ]
         logs = io.StringIO()
         with redirect_stdout(logs), redirect_stderr(logs):
-            result = main(["publish"])
-        self.assertEqual(result, 0, logs.getvalue())
+            result1 = main(["publish"])
+            clock.return_value = pipeline_clock.return_value = first.replace(hour=16)
+            result2 = main(["publish"])
+        self.assertEqual((result1, result2), (0, 0), logs.getvalue())
         self.assertNotIn("sheet-token", logs.getvalue())
         self.assertNotIn("my own bag", logs.getvalue())
         self.assertEqual(review.call_count, 2)
@@ -129,7 +151,7 @@ class OfflineBatchTests(unittest.TestCase):
         for request in calls:
             self.assertEqual(request.kwargs["headers"]["Authorization"], "Bearer sheet-token")
         sheet.batch_update.assert_not_called()
-        book.worksheet.assert_called_once_with(QUEUE_TAB)
+        self.assertEqual(book.worksheet.call_args_list, [call(QUEUE_TAB), call(QUEUE_TAB)])
         self.assertEqual(
             sheet.batch_get.call_args_list,
             [call(["2:2"]), call(["2:2"]), call(["3:3"]), call(["3:3"])],
@@ -138,9 +160,10 @@ class OfflineBatchTests(unittest.TestCase):
             queue_states,
             [
                 (2, "ready"),
-                (3, "ready"),
+                (3, "pending"),
                 (2, "publishing"),
                 (2, "published"),
+                (3, "ready"),
                 (3, "publishing"),
                 (3, "published"),
             ],
@@ -149,5 +172,7 @@ class OfflineBatchTests(unittest.TestCase):
             form_writes,
             [{"E1": 13, "C2": 1, "D2": ""}, {"E1": 14, "C3": 1, "D3": ""}],
         )
-        cleanup.assert_called_once()
-        self.assertEqual(cleanup.call_args.args[0], ["file-1", "file-2", "file-3"])
+        self.assertEqual(
+            [request.args[0] for request in cleanup.call_args_list],
+            [["file-1"], ["file-2", "file-3"]],
+        )

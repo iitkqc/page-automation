@@ -17,6 +17,7 @@ from iitkqc.editorial.diversity import HISTORY_SIZE, IST
 from iitkqc.editorial.duplicates import content_key
 from iitkqc.editorial.topics import IITK_CONTENT_CATEGORIES
 from iitkqc.integrations.queue_tab import QueueEntry, QueueTab
+from iitkqc.integrations.reserve import stage_reserve
 from iitkqc.models import Confession
 
 HISTORY_TAB = "QC feed history"
@@ -399,6 +400,18 @@ class SubmissionSheet:
     @property
     def has_queue_repairs(self) -> bool:
         return bool(self._queue_repairs)
+
+    def stage_reserve(self, *, keep_one: bool) -> bool:
+        """Stage a reviewed reserve only after checking the current source and history."""
+        with _sheet_operation("stage a reserve submission"):
+            if not self._sources:
+                self._read_other_sources()
+            blocked = set(self.published_content) | set(self.unverified_content)
+            # Also protect active pending, held and rejected submissions from re-entry.
+            for value in self._form.col_values(2)[1:]:
+                if key := content_key(value):
+                    blocked.add(key)
+            return stage_reserve(self._book, self._form, blocked, keep_one=keep_one)
 
     def save_queue(self) -> None:
         """Persist evaluated metadata and repaired identities before public side effects."""

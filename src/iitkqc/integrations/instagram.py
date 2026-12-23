@@ -3,6 +3,7 @@ import os
 import random
 import time
 from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -46,6 +47,37 @@ class InstagramPoster:
         self.uploads = CloudinaryUploads()
         self.publication_uncertain = False
         self.last_feed_media_id = ""
+
+    def recent_feed_times(self) -> list[datetime]:
+        """Read confirmed publication times for cadence without changing publisher state."""
+        if not self.access_token:
+            raise RuntimeError("Instagram feed history requires an access token.")
+        try:
+            response = requests.get(
+                f"{INSTAGRAM_API_BASE}/me/media",
+                params={"fields": "timestamp,media_product_type", "limit": 12},
+                headers={"Authorization": f"Bearer {self.access_token}"},
+                timeout=REQUEST_TIMEOUT,
+            )
+            response.raise_for_status()
+            payload = _body(response)
+            media = payload.get("data")
+            if "error" in payload or not isinstance(media, list):
+                raise ValueError("Invalid media response")
+            timestamps = []
+            for item in media:
+                product = _string(item, "media_product_type") if isinstance(item, dict) else ""
+                if not product:
+                    raise ValueError("Missing media product type")
+                if product in {"STORY", "STORIES"}:
+                    continue
+                published_at = datetime.fromisoformat(_string(item, "timestamp"))
+                if published_at.utcoffset() is None:
+                    raise ValueError("Missing media timestamp offset")
+                timestamps.append(published_at)
+            return timestamps
+        except (requests.RequestException, ValueError):
+            raise RuntimeError("Instagram feed history is unavailable or invalid.") from None
 
     @staticmethod
     def should_retry_publish(response: requests.Response | None) -> bool:

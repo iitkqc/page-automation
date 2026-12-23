@@ -3,8 +3,11 @@ name: Confession Instagram Automator
 on:
   schedule:
     - cron: '7 4 * * *'
+    - cron: '47 5 * * *'
     - cron: '37 7 * * *'
+    - cron: '47 9 * * *'
     - cron: '37 12 * * *'
+    - cron: '47 14 * * *'
   workflow_dispatch:
 
 permissions:
@@ -23,8 +26,8 @@ jobs:
       - id: gate
         run: |
           hour=$(TZ=Asia/Kolkata date +%-H)
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]] && ((hour < 9 || hour > 20)); then
-            echo "Scheduled run outside the daytime window in India."
+          if ((hour < 9 || hour > 20)); then
+            echo "Publishing run outside the daytime window in India."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -51,6 +54,6 @@ jobs:
           CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
           MEM0_API_KEY: ${{ secrets.MEM0_API_KEY }}
           ENABLE_FEED_DIVERSITY: ${{ vars.ENABLE_FEED_DIVERSITY }}
-          MAX_CONFESSION_PER_RUN: ${{ secrets.MAX_CONFESSION_PER_RUN }}
+          QC_REFRESH_TOKEN: ${{ github.event_name == 'workflow_dispatch' || contains(fromJSON('["7 4 * * *","37 7 * * *","37 12 * * *"]'), github.event.schedule) }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: uv run --no-sync iitkqc publish

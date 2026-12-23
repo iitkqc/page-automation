@@ -1,5 +1,27 @@
 # QC decisions and research
 
+## 2026-12-24 · Target two daily feed posts and keep a reviewed reserve
+
+**Sources and limits.** The eight-week submission census contained 271 records across 49 of 56 IST dates. On 13 dates fewer than two submissions arrived, before safety and quality checks. The feed export found 89 actual posts across 32 dates and a 12-day gap. These are observational counts. The highest-performing posts drive a large share of engagement. Compare shares per reach and likes per reach within format and at a fixed post age before attributing changes to cadence. A successful workflow alone says nothing about publication.
+
+**Evaluation and choice.** Two independent readers labelled a fixed sample of 63 real submissions, with disagreements held as uncertain. The live comparison used the production reviewer and the same case order, plus 40 labelled safety fixtures. A broad moderation rewrite traded some unsafe approvals for more false rejections and reduced eligible output. Keep the deployed safety prompt. The current scoring pass had three preferred results at 65 or above. A guarded 50-point fallback raised eligible results to seven. Four reviewer-labelled unsafe approvals all scored below the fallback. The model can still make mistakes, so only consensually safe, editorially useful, known-unpublished entries belong in the reserve.
+
+**Chosen rule.** Preserve 65 as the preferred tier, use the guarded 50–64.99 tier until two posts are published, and keep one reviewed reserve available for a gap of 72 hours. Check actual Instagram publication timestamps at run start. One attempt per run fills at most one morning, two through afternoon and three by the end of the IST day, with two hours between posts. A valid schedule or manual dispatch uses the same constraints. Never bypass duplicate protection or uncertain-publication reconciliation. Extra scheduled checks are backup opportunities. [GitHub documents that scheduled jobs can be delayed or dropped](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). The target depends on approved inventory and working services.
+
+**Verification.** Check CLI, selector, cadence, reserve, failure and real-rendering tests. Confirm the feed lookup against the real account without publishing. On the first scheduled day, compare actual feed receipts against the intended slots and monitor both the ready reserve count and elapsed hours since the last post.
+
+**Reversal.** Revert the cadence and fallback code to restore the prior 65-point automatic threshold and three scheduled checks. Keep publication receipts and reserve bookkeeping. Reconcile any staged reserve form row with its history before manually reopening or deleting worksheet data.
+
+## 2026-12-23 · Test the scoring rubric against measured engagement
+
+**Sources and limits.** Use private Instagram media Insights for reach and shares, alongside the account’s visible likes. The [Meta endpoint reference](https://developers.facebook.com/docs/insights/references) describes media-level Insights. Historical metrics may be unavailable. Snapshot totals can reflect post age, format, timing, presentation and distribution. They describe published work, with no observed outcomes for confessions the previous system rejected. OCR-derived inputs can also differ from the original submission.
+
+**Chosen rule.** Build separate top-100 lists and match high-performing posts to an ordinary comparison from the same month and format. Match approximate reach for share-rate and like-rate outcomes. Hold later months out and keep outcome data out of the model prompt. Use the production moderator and scorer. Report moderation exclusions, available pairs, ranking accuracy and the 65-point eligibility floor separately. Compare the current rubric against equal weights, sendability alone and a rubric that gives sendability and relatability more weight. These comparisons reuse the same component ratings and require no additional model requests.
+
+**Verification.** Run the [engagement benchmark](evaluations.md#compare-scores-against-instagram-outcomes) and inspect the private outcome report alongside the offline test suite. The report binds to the exact input text and order. A small or mixed held-out result leaves the deployed rubric in place. A later change needs stronger held-out evidence and its own safety comparison.
+
+**Reversal.** The benchmark is separate from the publishing command. Removing it leaves ranking and posting behavior unchanged. Keep the private media and outcome data outside the repository.
+
 ## 2026-12-22 · Match queue decisions to submissions after rows move
 
 **Sources and limits.** The Dec 22 publishing run reported no pending work. Read-only inspection found six recent responses in rows 2–7, a saved boundary at row 7, and an older skipped entry recorded against row 7. The preceding runs completed successfully because row filtering happens before model review. The evidence shows that the saved positions no longer lined up with the responses. It does not establish who moved the rows. The migration can recover rows above the old cutoff when their timestamps are parseable and newer than the first stored review. An ambiguous older row stays held for an editor.
