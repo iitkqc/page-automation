@@ -144,23 +144,26 @@ class AutomationTests(unittest.TestCase):
             "My roommate says split the bill fifty-fifty. I said fine until he plugged in "
             "a heater every night. Should I pay for half the heat when I am never there?"
         )
-        ratings = scores(3, 3)
-        ratings["scores"][1]["storytelling"] = 4
+        ratings = scores(3)
+        ratings["scores"][0]["storytelling"] = 4
         self.run_batch(
             [ordinary, debate],
             moderation(10),
             dict(moderation(11), angle="Debate"),
             {"is_safe": True, "has_competing_views": True},
             ratings,
+            scores(3),
         )
         self.poster.publish_confession.assert_called_once_with(debate)
         self.assertEqual(debate.caption, "")
         self.assertEqual(self.sheet.queue_entries[11].score, 75)
         self.assertEqual(self.sheet.queue_entries[10].score, 80)
-        self.assertEqual(self.create.call_count, 4)
+        self.assertEqual(self.create.call_count, 5)
         payload = json.loads(self.create.call_args.kwargs["messages"][1]["content"])
-        self.assertTrue(payload["candidates"][1]["verified_debate"])
-        self.assertNotIn("verified_debate", payload["candidates"][0])
+        self.assertEqual(payload["candidates"], [{"id": 1, "text": debate.text}])
+        self.assertIn(
+            "argument development", self.create.call_args.kwargs["messages"][0]["content"]
+        )
 
     def test_second_pass_can_reject_a_debate_even_when_manual(self):
         post = row(13, manual=True)

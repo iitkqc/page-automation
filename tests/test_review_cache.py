@@ -59,8 +59,9 @@ class ReviewCacheTests(unittest.TestCase):
         token = self.cache.encode(replace(self.approved, angle="debate"), self.score)
         self.assertEqual(self.cache.restore(self.source, token), self.score)
         self.assertEqual(self.source.angle, "debate")
-        with patch("iitkqc.editorial.cache.DEBATE_CHECK_PROMPT", "changed"):
-            self.assert_miss(token)
+        for name in ("DEBATE_CHECK_PROMPT", "DEBATE_SCORING_PROMPT"):
+            with self.subTest(name=name), patch(f"iitkqc.editorial.cache.{name}", "changed"):
+                self.assert_miss(token)
 
     def test_reel_timing_is_checked_against_current_rules_and_suppresses_caption(self):
         plan = PunchlinePlan(

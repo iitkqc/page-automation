@@ -224,7 +224,14 @@ def plan(cases: list[Case], options: Options) -> dict:
     if not 1 <= len(cases) <= MAX_RECORDS:
         raise InputError(f"Expected 1 through {MAX_RECORDS} cases.")
     upper_bound = options.passes * (len(cases) + math.ceil(len(cases) / options.batch_size))
-    retry_upper_bound = upper_bound * (1 + options.max_rate_limit_retries)
+    # A second moderation request is possible per case and a mixed scoring
+    # batch can split into two prompts. A singleton still uses just one prompt.
+    batches = math.ceil(len(cases) / options.batch_size)
+    mixed_batches = (
+        0 if options.batch_size == 1 else batches - (len(cases) % options.batch_size == 1)
+    )
+    request_upper_bound = upper_bound + options.passes * (len(cases) + mixed_batches)
+    retry_upper_bound = request_upper_bound * (1 + options.max_rate_limit_retries)
     return {
         "schema_version": 1,
         "mode": "plan",
@@ -242,6 +249,8 @@ def plan(cases: list[Case], options: Options) -> dict:
         "max_retry_wait_seconds": MAX_RETRY_WAIT_SECONDS,
         "rate_limit_backoff_seconds": RATE_LIMIT_BACKOFF_SECONDS,
         "call_upper_bound": upper_bound,
+        "api_request_upper_bound": request_upper_bound,
+        "within_api_request_budget": request_upper_bound <= options.max_calls,
         "api_request_upper_bound_with_retries": retry_upper_bound,
         "within_call_budget": upper_bound <= options.max_calls,
         "within_call_budget_with_retries": retry_upper_bound <= options.max_calls,

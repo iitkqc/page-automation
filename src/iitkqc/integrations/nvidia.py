@@ -6,7 +6,12 @@ from openai import OpenAI, OpenAIError
 from iitkqc.editorial.cache import ReviewCache
 from iitkqc.editorial.captions import clean_caption
 from iitkqc.editorial.diversity import RankedPost
-from iitkqc.editorial.prompts import DEBATE_CHECK_PROMPT, MODERATION_PROMPT, SCORING_PROMPT
+from iitkqc.editorial.prompts import (
+    DEBATE_CHECK_PROMPT,
+    DEBATE_SCORING_PROMPT,
+    MODERATION_PROMPT,
+    SCORING_PROMPT,
+)
 from iitkqc.editorial.safety import safety_issue
 from iitkqc.editorial.topics import normalize_category
 from iitkqc.media.timing import timing_sentences
@@ -122,16 +127,23 @@ class NvidiaReviewer:
         if any(item.moderation_passed is not True for item in confessions):
             raise RuntimeError("Cannot rank a submission without moderation approval.")
 
-        candidates = []
+        groups = {}
         for index, item in enumerate(confessions, start=1):
-            candidate = {"id": index, "text": item.text}
-            if item.angle == "debate":
-                candidate["verified_debate"] = True
-            candidates.append(candidate)
-        result = self._request_json(
-            SCORING_PROMPT, {"candidates": candidates}, ConfessionSelectionResponse
-        )
-        return result.ranked(len(candidates))
+            prompt = DEBATE_SCORING_PROMPT if item.angle == "debate" else SCORING_PROMPT
+            groups.setdefault(prompt, []).append((index, item.text))
+
+        scores = []
+        for prompt, group in groups.items():
+            candidates = [
+                {"id": local_id, "text": text} for local_id, (_, text) in enumerate(group, start=1)
+            ]
+            result = self._request_json(
+                prompt, {"candidates": candidates}, ConfessionSelectionResponse
+            )
+            for score in result.ranked(len(group)):
+                original_id, _ = group[score.id - 1]
+                scores.append(score.model_copy(update={"id": original_id}))
+        return ConfessionSelectionResponse(scores=scores).ranked(len(confessions))
 
     def rank_eligible(self, confessions: list[Confession]) -> list[RankedPost]:
         """Validate the full batch before pairing approved texts with positive scores."""

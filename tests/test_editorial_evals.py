@@ -183,7 +183,8 @@ class EditorialInputTests(unittest.TestCase):
         cases = [Case(index, "story") for index in range(1, 7)]
         report = plan(cases, Options(passes=3, batch_size=5))
         self.assertEqual(report["call_upper_bound"], 24)
-        self.assertEqual(report["api_request_upper_bound_with_retries"], 72)
+        self.assertEqual(report["api_request_upper_bound"], 45)
+        self.assertEqual(report["api_request_upper_bound_with_retries"], 135)
         self.assertEqual(report["min_request_interval_seconds"], 2)
         self.assertEqual(report["max_rate_limit_retries"], 2)
         self.assertEqual(report["max_retry_wait_seconds"], 60)
@@ -193,6 +194,7 @@ class EditorialInputTests(unittest.TestCase):
         self.assertFalse(plan(cases, Options(max_calls=1))["within_call_budget"])
         limited = plan(cases, Options(max_calls=24))
         self.assertTrue(limited["within_call_budget"])
+        self.assertFalse(limited["within_api_request_budget"])
         self.assertFalse(limited["within_call_budget_with_retries"])
         for changes in (
             {"passes": 0},
@@ -749,7 +751,9 @@ class EditorialCommandTests(unittest.TestCase):
         report = json.loads(output)
         self.assertEqual(report["min_request_interval_seconds"], 0.25)
         self.assertEqual(report["max_rate_limit_retries"], 0)
-        self.assertEqual(report["api_request_upper_bound_with_retries"], report["call_upper_bound"])
+        self.assertEqual(
+            report["api_request_upper_bound_with_retries"], report["api_request_upper_bound"]
+        )
         for flag, value in (
             ("--min-request-interval", "nan"),
             ("--min-request-interval", "-1"),

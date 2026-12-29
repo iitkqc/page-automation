@@ -4,7 +4,12 @@ import hmac
 import json
 
 from iitkqc.editorial.captions import clean_caption
-from iitkqc.editorial.prompts import DEBATE_CHECK_PROMPT, MODERATION_PROMPT, SCORING_PROMPT
+from iitkqc.editorial.prompts import (
+    DEBATE_CHECK_PROMPT,
+    DEBATE_SCORING_PROMPT,
+    MODERATION_PROMPT,
+    SCORING_PROMPT,
+)
 from iitkqc.editorial.topics import IITK_CONTENT_CATEGORIES, normalize_category
 from iitkqc.media.timing import timing_sentences
 from iitkqc.models import Confession, ConfessionScore, ModelResponse, PunchlinePlan
@@ -35,6 +40,7 @@ class ReviewCache:
             self._model,
             MODERATION_PROMPT,
             DEBATE_CHECK_PROMPT,
+            DEBATE_SCORING_PROMPT,
             SCORING_PROMPT,
             post.text,
             post.timestamp,
