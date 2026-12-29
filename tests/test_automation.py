@@ -165,6 +165,26 @@ class AutomationTests(unittest.TestCase):
             "argument development", self.create.call_args.kwargs["messages"][0]["content"]
         )
 
+    def test_interleaved_groups_restore_original_ids_before_sorting(self):
+        for index, post in enumerate(self.regular):
+            post.moderation_passed = True
+            post.angle = "debate" if index % 2 else "humour"
+        self.create.side_effect = [completion(scores(1, 3, 2)), completion(scores(4, 1))]
+        ranked = self.app.reviewer.rank_confessions(self.regular)
+        self.assertEqual([score.id for score in ranked], [2, 3, 5, 1, 4])
+
+    def test_incomplete_debate_scores_leave_both_groups_pending(self):
+        with self.assertRaises(RuntimeError):
+            self.run_batch(
+                self.regular[:2],
+                moderation(10),
+                dict(moderation(11), angle="discussion"),
+                {"is_safe": True, "has_competing_views": True},
+                scores(4),
+                scores(),
+            )
+        self.assert_no_publication_or_writes()
+
     def test_second_pass_can_reject_a_debate_even_when_manual(self):
         post = row(13, manual=True)
         self.run_batch(

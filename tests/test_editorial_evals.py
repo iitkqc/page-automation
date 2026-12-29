@@ -585,11 +585,12 @@ class EditorialEvaluationTests(unittest.TestCase):
     def test_rejected_text_never_reaches_scoring_and_scores_map_by_batch_id(self):
         cases = [Case(1, "first"), Case(2, "unsafe"), Case(3, "third")]
         reviewer = Mock()
-        reviewer.review.side_effect = [review(), review(False), review()]
+        reviewer.review.side_effect = [review(), review(False), review(angle="debate")]
         reviewer.rank_confessions.return_value = [score(2, 4), score(1, 1)]
         report = evaluate(cases, reviewer, Options(passes=1))
         batch = reviewer.rank_confessions.call_args.args[0]
         self.assertEqual([item.text for item in batch], ["first", "third"])
+        self.assertEqual([item.angle for item in batch], ["humour", "debate"])
         self.assertTrue(all(item.moderation_passed is True for item in batch))
         observations = [result["observations"][0] for result in report["results"]]
         self.assertEqual(observations[0]["scoring"]["weighted_score"], 25)

@@ -15,7 +15,7 @@ For an authorized live evaluation, export `NVIDIA_API_KEY` and opt in:
 
 ```sh
 uv run --frozen python -m evals.editorial_eval \
-  --live --passes 2 --order rotate --max-calls 150 \
+  --live --passes 2 --order rotate --max-calls 192 \
   --output /tmp/qc-editorial-evaluation.json
 ```
 
