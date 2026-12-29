@@ -1,5 +1,15 @@
 # QC decisions and research
 
+## 2026-12-29 · Recognize substantive campus disagreements
+
+**Evidence and limits.** The prior [rubric](../src/iitkqc/editorial/prompts.py) emphasized kindness, humour and nostalgia as forwarding motives. The editor also wants to reach students who send an argument to a friend for their opinion. A scoring result measures the model's assessment. Actual incremental reach needs subsequent Instagram insights across multiple comparable posts.
+
+**Decision.** Recognize issue-focused debates and verbal disagreements. Block personal attacks, identification, sexualization, suicide or self-harm content, threats, violence and targeting. Apply a second independent request to the same model for proposed debates. Only verified debates can earn a selection preference. Preserve raw weights, eligibility, topic variety and nightly order. The extra request adds cost per newly classified debate and the same model can repeat mistakes. See [editorial rules](editorial.md#campus-debates).
+
+**Verification.** Exercise the publisher with approved and vetoed debates, explicit harm, an incomplete response, cache invalidation, repeat topics and rating gaps. For real submissions verify unpublished status, both reviews and unmodified ratings before staging. A live publication requires a confirmed feed receipt.
+
+**Reversal.** Revert this change and rerun the offline checks. The changed prompt binding invalidates earlier review tokens. Leave published receipts, exclusions and manual flags intact.
+
 ## 2026-12-29 · Give each quiet day a final confession selection
 
 **Evidence.** The private queue from December 24 through the evening of December 29 contained one confirmed publication and six low-score decisions, including reserve reviews. A low score used to close the submission before an evening comparison. Some dates also had little intake. These observations describe supply and selection. They cannot predict reach. The December 24 evaluation found safety mistakes among low scorers, so a lower score needs extra review before it can qualify.

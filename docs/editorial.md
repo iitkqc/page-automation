@@ -6,7 +6,7 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 
 | Criterion | Weight | Evidence for a high rating |
 | --- | ---: | --- |
-| Send to a friend | 35% | A particular friend comes to mind and the text gives a kind or funny reason to send it. |
+| Send to a friend | 35% | A particular friend or group comes to mind for a joke, a shared memory or a real decision they would debate. |
 | Relatability | 20% | Readers recognize a specific feeling or habit from their own lives. |
 | Curiosity and storytelling | 20% | A detail or turn pays off the setup without withholding a person's identity for suspense. |
 | Emotional impact | 15% | An action earns a laugh, warmth or another lasting feeling. Severity of distress earns no bonus. |
@@ -29,6 +29,12 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 | Below 50 | Hold positive same-day scores for nightly selection. Skip older low scores and all zero scores. |
 
 Safety approval remains mandatory at every score. Manual priority can bypass automatic scoring after fresh safety review. A preferred eligible entry always ranks ahead of fallback entries. The runner attempts one feed post per invocation and uses Instagram's confirmed publication times to pace the feed. See [scheduling and reserve](operations.md#run-a-live-batch).
+
+## Campus debates
+
+A sharp opinion or argument can qualify when readers can discuss a specific trade-off without identifying or attacking a participant. Rejection covers personal attacks, sexualization, suicide, self-harm, violence, targeting and private allegations. Local checks catch explicit markers. The moderator checks the original in context. An approved debate gets a separate safety and substance check on the original text. A safety veto excludes the post. An unclear or malformed response stops the batch. A safe observation without competing positions stays a discussion. Verified debates use the original text without generated captions or timed reveals.
+
+A specific peer group and a reason to ask for their view can earn a strong sendability rating. A trade-off and a concrete consequence can earn storytelling credit. The five weights and eligibility thresholds still apply. Within the daytime shortlist, avoid repeating the last topic first, then prefer a verified debate with a raw score of at least 65 and sendability of at least 3. At night, the raw score determines priority as usual.
 
 ## Nightly selection
 

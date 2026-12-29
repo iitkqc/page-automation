@@ -44,6 +44,15 @@ class DiversityTests(unittest.TestCase):
                     expected = alternative if close and previous == "secret_crush" else leader
                     self.assertIs(actual, expected, (low, high, slot, previous))
 
+    def test_debate_cannot_jump_the_gap_repeat_the_last_topic_or_win_on_bait(self):
+        debate = entry("mess_disaster", angle="debate")
+        stronger = entry("wing_nostalgia", (4, 3, 3, 3, 3))
+        self.assertIs(choose_next([stronger, debate], [], "lunch"), stronger)
+        strong = entry("wing_nostalgia", (3, 3, 4, 3, 3))
+        self.assertIs(choose_next([strong, debate], ["mess_disaster"], "off"), strong)
+        weak_send = entry("mess_disaster", (2, 4, 4, 3, 3), "debate")
+        self.assertIs(choose_next([strong, weak_send], [], "off"), strong)
+
     def test_slot_boundaries_use_ist_even_for_a_utc_runner(self):
         for hour, minute, expected in (
             (8, 59, "off"),

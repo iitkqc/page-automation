@@ -49,6 +49,11 @@ class Confession:
     from_reserve: bool = False
 
 
+class DebateReview(ModelResponse):
+    is_safe: bool
+    has_competing_views: bool
+
+
 class ModerationResponse(ModelResponse):
     """Only the individual safety check can approve a submission."""
 
@@ -70,6 +75,8 @@ class ModerationResponse(ModelResponse):
             "sexual_content",
             "threats",
             "dangerous_instructions",
+            "self_harm",
+            "violence",
             "self_harm_encouragement",
             "unverified_allegations",
             "intimate_rumours",

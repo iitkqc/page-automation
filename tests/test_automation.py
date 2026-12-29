@@ -138,6 +138,71 @@ class AutomationTests(unittest.TestCase):
         for number in (12, 14):
             self.assertEqual(self.sheet.queue_entries[number].state, "ready")
 
+    def test_verified_debate_wins_close_selection_and_keeps_its_real_score(self):
+        ordinary, debate = self.regular[:2]
+        debate.text = (
+            "My roommate says split the bill fifty-fifty. I said fine until he plugged in "
+            "a heater every night. Should I pay for half the heat when I am never there?"
+        )
+        ratings = scores(3, 3)
+        ratings["scores"][1]["storytelling"] = 4
+        self.run_batch(
+            [ordinary, debate],
+            moderation(10),
+            dict(moderation(11), angle="Debate"),
+            {"is_safe": True, "has_competing_views": True},
+            ratings,
+        )
+        self.poster.publish_confession.assert_called_once_with(debate)
+        self.assertEqual(debate.caption, "")
+        self.assertEqual(self.sheet.queue_entries[11].score, 75)
+        self.assertEqual(self.sheet.queue_entries[10].score, 80)
+        self.assertEqual(self.create.call_count, 4)
+
+    def test_second_pass_can_reject_a_debate_even_when_manual(self):
+        post = row(13, manual=True)
+        self.run_batch(
+            [post],
+            dict(moderation(13), angle="debate"),
+            {"is_safe": False, "has_competing_views": True},
+        )
+        self.assertEqual(self.sheet.queue_entries[13].decision, "unclear_safety")
+        self.poster.publish_confession.assert_not_called()
+        self.assertFalse(post.moderation_passed)
+        self.assertEqual(self.create.call_count, 2)
+
+    def test_failed_debate_audit_leaves_the_batch_pending(self):
+        with self.assertRaises(RuntimeError):
+            self.run_batch([row(13)], dict(moderation(13), angle="debate"), {"is_safe": True})
+        self.assert_no_publication_or_writes()
+
+    def test_debate_without_a_real_tradeoff_loses_preference(self):
+        regular, bait = self.regular[:2]
+        self.run_batch(
+            [regular, bait],
+            moderation(10),
+            dict(moderation(11), angle="debate"),
+            {"is_safe": True, "has_competing_views": False},
+            scores(3, 3),
+        )
+        self.assertEqual(bait.angle, "discussion")
+
+    def test_explicit_harm_is_blocked_before_ranking_even_with_priority(self):
+        for text in (
+            "My roommate and I disagree about whether to share our nudes.",
+            "Stop defending this rule. Let's beat him up after dinner.",
+            "This debate about suicide is getting out of hand.",
+            "This post is about self-harm.",
+            "Is there any point discussing आत्महत्या here?",
+        ):
+            post = row(20, manual=True)
+            post.text = text
+            with self.subTest(text=text):
+                self.run_batch([post])
+                self.assertFalse(post.moderation_passed)
+                self.poster.publish_confession.assert_not_called()
+                self.create.assert_not_called()
+
     def test_top_two_post_in_rank_order_even_with_higher_configured_limit(self):
         reviews = [moderation(c.row_num) for c in self.regular]
         self.run_batch(self.regular, *reviews, scores(2, 4, 1, 3, 2))

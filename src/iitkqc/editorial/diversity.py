@@ -107,7 +107,7 @@ def matches_slot(candidate: RankedPost, slot: str) -> bool:
     if slot == "morning":
         return angle == "humour" or (score.relatability >= 3 and score.iitk_specificity >= 2)
     if slot == "lunch":
-        return angle == "discussion" or candidate.topic in LUNCH_TOPICS
+        return angle in {"discussion", "debate"} or candidate.topic in LUNCH_TOPICS
     if slot == "evening":
         return (
             angle == "heartfelt"
@@ -135,12 +135,17 @@ def choose_next(ranked: list[RankedPost], recent: list[str], slot: str) -> Ranke
     """Choose one post. The caller updates newest-first history only on success."""
     history = recent[:HISTORY_SIZE]
 
-    def preference(candidate: RankedPost) -> tuple[bool, float, float, bool]:
+    def preference(candidate: RankedPost) -> tuple[bool, bool, float, float, bool]:
         topic = candidate.topic
         age = history.index(topic) if topic in history else None
         penalty = REPEAT_PENALTIES[age] if age is not None else 0
         match = matches_slot(candidate, slot)
         adjusted = candidate.priority_score - penalty + (SLOT_BONUS if match else 0)
-        return (age != 0, adjusted, -penalty, match)
+        debate = (
+            candidate.post.angle == "debate"
+            and candidate.score.sendability >= 3
+            and candidate.score.weighted_score >= QUALITY_FLOOR
+        )
+        return (age != 0, debate, adjusted, -penalty, match)
 
     return max(close_contenders(ranked), key=preference)

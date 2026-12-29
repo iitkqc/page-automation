@@ -55,6 +55,13 @@ class ReviewCacheTests(unittest.TestCase):
         self.assertEqual(self.cache.restore(target, self.token), self.score)
         self.assertEqual(target, self.approved)
 
+    def test_verified_debate_survives_cache_until_safety_instructions_change(self):
+        token = self.cache.encode(replace(self.approved, angle="debate"), self.score)
+        self.assertEqual(self.cache.restore(self.source, token), self.score)
+        self.assertEqual(self.source.angle, "debate")
+        with patch("iitkqc.editorial.cache.DEBATE_CHECK_PROMPT", "changed"):
+            self.assert_miss(token)
+
     def test_reel_timing_is_checked_against_current_rules_and_suppresses_caption(self):
         plan = PunchlinePlan(
             format="punchline_reel",

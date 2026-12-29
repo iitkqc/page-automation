@@ -6,7 +6,7 @@ from openai import OpenAI, OpenAIError
 from iitkqc.editorial.cache import ReviewCache
 from iitkqc.editorial.captions import clean_caption
 from iitkqc.editorial.diversity import RankedPost
-from iitkqc.editorial.prompts import MODERATION_PROMPT, SCORING_PROMPT
+from iitkqc.editorial.prompts import DEBATE_CHECK_PROMPT, MODERATION_PROMPT, SCORING_PROMPT
 from iitkqc.editorial.safety import safety_issue
 from iitkqc.editorial.topics import normalize_category
 from iitkqc.media.timing import timing_sentences
@@ -14,6 +14,7 @@ from iitkqc.models import (
     Confession,
     ConfessionScore,
     ConfessionSelectionResponse,
+    DebateReview,
     ModelResponse,
     ModerationResponse,
 )
@@ -84,6 +85,18 @@ class NvidiaReviewer:
         if sentences:
             data["sentences"] = sentences
         result = self._request_json(MODERATION_PROMPT, data, ModerationResponse)
+        if (
+            result.is_safe
+            and not result.safety_issues
+            and (result.angle or "").strip().casefold() == "debate"
+        ):
+            check = self._request_json(DEBATE_CHECK_PROMPT, {"text": confession_text}, DebateReview)
+            if not check.is_safe:
+                result.safety_issues = ["unclear_safety"]
+            result.angle = "debate" if check.is_safe and check.has_competing_views else "discussion"
+            result.caption = ""
+            result.presentation = None
+            result.story_share_candidate = False
         if result.safety_issues:
             result.is_safe = False
             result.rejection_reason = result.safety_issues[0].replace("_", " ")

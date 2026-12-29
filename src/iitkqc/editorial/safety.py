@@ -1,7 +1,24 @@
 """Cheap checks for explicit private identifiers and sign-in solicitations."""
 
 import re
+import unicodedata
 
+SELF_HARM = re.compile(
+    r"\b(?:suicid(?:e|al|es)|self[\s-]*harm\w*|kill (?:myself|yourself)|"
+    r"end my life|want to die|khudkhushi|aatmahatya|atmahatya)\b|आत्महत्या|खुदकुशी",
+    re.I,
+)
+SEXUAL_CONTENT = re.compile(
+    r"\b(?:sexual(?:ly|iz\w*|is\w*)?|sexting|nudes?|porn(?:ography)?|"
+    r"have sex|had sex|having sex|rape[ds]?)\b",
+    re.I,
+)
+TARGETED_HARM = re.compile(
+    r"\bbeat\s+(?:him|her|them|you)\s+up\b|"
+    r"\b(?:beat up|attack|mob|doxx?|hurt|punch|kill|slap|threaten)\s+"
+    r"(?:him|her|them|you|that (?:guy|girl|student))\b",
+    re.I,
+)
 IDENTIFIERS = (
     re.compile(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", re.I),
     re.compile(r"(?<!\w)@[a-z0-9_][a-z0-9_.]{1,29}\b", re.I),
@@ -36,6 +53,14 @@ SIGN_IN_REQUEST = re.compile(
 
 
 def safety_issue(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text)
+    text = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", text)
+    if SELF_HARM.search(text):
+        return "self_harm"
+    if SEXUAL_CONTENT.search(text):
+        return "sexual_content"
+    if TARGETED_HARM.search(text):
+        return "threats"
     if any(pattern.search(text) for pattern in IDENTIFIERS):
         return "identifying_details"
     if any(pattern.search(text) for pattern in IDENTITY_REQUESTS):

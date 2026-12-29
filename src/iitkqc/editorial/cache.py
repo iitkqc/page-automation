@@ -4,13 +4,13 @@ import hmac
 import json
 
 from iitkqc.editorial.captions import clean_caption
-from iitkqc.editorial.prompts import MODERATION_PROMPT, SCORING_PROMPT
+from iitkqc.editorial.prompts import DEBATE_CHECK_PROMPT, MODERATION_PROMPT, SCORING_PROMPT
 from iitkqc.editorial.topics import IITK_CONTENT_CATEGORIES, normalize_category
 from iitkqc.media.timing import timing_sentences
 from iitkqc.models import Confession, ConfessionScore, ModelResponse, PunchlinePlan
 
 SCHEMA = "qc-review-v1"
-ANGLES = ("humour", "discussion", "heartfelt", "other")
+ANGLES = ("debate", "humour", "discussion", "heartfelt", "other")
 
 
 class _Approval(ModelResponse):
@@ -34,6 +34,7 @@ class ReviewCache:
             SCHEMA,
             self._model,
             MODERATION_PROMPT,
+            DEBATE_CHECK_PROMPT,
             SCORING_PROMPT,
             post.text,
             post.timestamp,
