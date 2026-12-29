@@ -58,8 +58,12 @@ class Pipeline:
         )
 
     def _run(self, *, allow_reserve: bool) -> bool:
-        submissions = self.sheet.pending_submissions()
         night = self.cadence.night_date if self.cadence else None
+        submissions = (
+            self.sheet.pending_submissions(nightly=True)
+            if night
+            else self.sheet.pending_submissions()
+        )
         if night and self.sheet.published_on(night):
             print("Nightly check complete. A confession was already published today.")
             return True
@@ -162,14 +166,24 @@ class Pipeline:
                 )
 
             if night:
-                selection = evaluate(regular, nightly=True)
-                regular = [
-                    post for post in regular if not submitted_today(entries[post.row_num], now)
-                ]
-            if not selection.ranked and regular:
-                backlog = evaluate(regular)
-                backlog.skipped.extend(selection.skipped)
-                selection = backlog
+                today, backlog, reserve = [], [], []
+                for post in regular:
+                    if post.from_reserve:
+                        reserve.append(post)
+                    elif submitted_today(entries[post.row_num], now):
+                        today.append(post)
+                    else:
+                        backlog.append(post)
+                for pool, nightly in ((today, True), (backlog, False), (reserve, True)):
+                    if not pool:
+                        continue
+                    result = evaluate(pool, nightly=nightly)
+                    result.skipped.extend(selection.skipped)
+                    selection = result
+                    if selection.ranked:
+                        break
+            else:
+                selection = evaluate(regular)
 
         self.sheet.save_queue()
         skipped = [*manual_skipped, *selection.skipped]
@@ -334,7 +348,7 @@ class Pipeline:
                 and self.cadence.window_open(now)
                 and entry
                 and entry.decision == "nightly_approved"
-                and submitted_today(entry, now)
+                and (submitted_today(entry, now) or item.post.from_reserve)
                 and item.score.weighted_score > 0
             ):
                 raise RuntimeError("Cannot automatically publish a below-threshold submission.")

@@ -74,7 +74,7 @@ def select_regular(
         number = post.row_num
         entry = entries[number]
         today = submitted_today(entry, now)
-        if nightly_pool and not today:
+        if nightly_pool and not (today or post.from_reserve):
             continue
         key = content_key(post.text)
         content_changed = bool(entry.content_key and entry.content_key != key)
@@ -87,7 +87,7 @@ def select_regular(
             and not content_changed
         ):
             continue
-        if entry.decision == "nightly_hold" and not today and not content_changed:
+        if entry.decision == "nightly_hold" and not (today or post.from_reserve or content_changed):
             entry.decision = "low_score"
             entry.token = ""
             skipped.append(number)
@@ -177,7 +177,7 @@ def select_regular(
             cadence
             and score
             and 0 < score.weighted_score < REVIEW_FLOOR
-            and submitted_today(entry, now)
+            and (submitted_today(entry, now) or post.from_reserve)
         ):
             entry.state = "review"
             entry.decision = "nightly_hold"

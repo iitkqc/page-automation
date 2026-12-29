@@ -16,6 +16,7 @@ from iitkqc.editorial.diversity import IST
 from iitkqc.editorial.duplicates import content_key
 from iitkqc.integrations.nvidia import NvidiaReviewer
 from iitkqc.integrations.queue_tab import QUEUE_COLUMNS, QUEUE_MARKER, QUEUE_TAB, ROW_NUMBER_COLUMNS
+from iitkqc.integrations.reserve import RESERVE_HEADERS, RESERVE_TAB
 from iitkqc.integrations.sheets import SubmissionSheet
 from iitkqc.media.renderer import MediaReviewRequired
 from iitkqc.pipeline import Pipeline
@@ -240,6 +241,45 @@ class RollingQueueTests(unittest.TestCase):
         self.assertEqual(self.batch(cadence=night), [])
         self.assertEqual(self.entry(winner)["attempts"], 0)
         self.assertEqual(self.batch(cadence=self.night([self.now])), [winner])
+
+    def reserve_copy(self, number):
+        queue = self.book.worksheet.return_value
+        reserve = Mock(id=38)
+        stamp, text = self.rows[number - 1][:2]
+        reserve.get_all_values.return_value = [list(RESERVE_HEADERS), [stamp, text, "queued"]]
+        self.book.worksheet.side_effect = lambda name: reserve if name == RESERVE_TAB else queue
+        self.rows[number - 1][2] = ""
+        return reserve
+
+    def test_queued_copy_of_archived_low_score_needs_fresh_approval_and_recheck(self):
+        original = self.submit(41.25, age=72)
+        self.assertEqual(self.batch(), [])
+        self.assertEqual(self.entry(original)["state"], "skipped")
+        self.reserve_copy(original)
+        self.assertEqual(self.batch(cadence=self.night()), [original])
+        self.assertEqual(self.request.call_count, 3)
+        self.assertTrue(self.poster.publish_confession.call_args.args[0].from_reserve)
+
+    def test_night_prioritizes_today_over_a_higher_scored_queued_reserve(self):
+        original = self.submit(41.25, age=72)
+        self.assertEqual(self.batch(), [])
+        self.reserve_copy(original)
+        self.ratings[self.rows[original - 1][1]] = 90
+        fresh = self.submit(48.75)
+        self.assertEqual(self.batch(cadence=self.night()), [fresh])
+        self.assertEqual(self.request.call_count, 3)
+
+    def test_reserve_recovery_requires_exact_match_and_never_reopens_unsafe(self):
+        unsafe = self.submit(None, age=72)
+        self.assertEqual(self.batch(), [])
+        reserve = self.reserve_copy(unsafe)
+        with patch.object(SubmissionSheet, "stage_reserve", return_value=False):
+            self.assertEqual(self.batch(cadence=self.night()), [])
+            self.request.assert_not_called()
+            self.queue[2][QUEUE_COLUMNS.index("decision")] = "low_score"
+            reserve.get_all_values.return_value[1][0] = self.now.isoformat()
+            self.assertEqual(self.batch(cadence=self.night()), [])
+            self.request.assert_not_called()
 
     def test_no_today_candidate_allows_last_reserve_with_ordinary_checks(self):
         self.submit(None)

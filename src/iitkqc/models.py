@@ -46,6 +46,7 @@ class Confession:
     angle: str = "other"
     presentation: PunchlinePlan | None = None
     review_decision: str = ""
+    from_reserve: bool = False
 
 
 class ModerationResponse(ModelResponse):

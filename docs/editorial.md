@@ -32,7 +32,7 @@ Safety approval remains mandatory at every score. Manual priority can bypass aut
 
 ## Nightly selection
 
-When the day has no recorded confession, evaluate all open same-day submissions in scoring batches of up to five. The regular minimum length, safety, duplicate and operational checks apply. Rank by raw score, then sendability, then input order. A candidate outside ordinary eligibility must earn a positive score and pass a second individual safety review. If it fails, try the next candidate. The exception expires that night. Use the ordinary backlog and reserve criteria only if today's pool produces no winner.
+When the day has no recorded confession, evaluate all open same-day submissions in scoring batches of up to five. The regular minimum length, safety, duplicate and operational checks apply. Rank by raw score, then sendability, then input order. A candidate outside ordinary eligibility must earn a positive score and pass a second individual safety review. If it fails, try the next candidate. The exception expires that night. If today has no winner, try ordinary backlog criteria first. Finally, explicitly queued reserve copies may qualify under the same nightly safety and positive-score checks.
 
 ## Daytime waiting-time priority
 

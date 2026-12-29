@@ -17,7 +17,7 @@ from iitkqc.editorial.diversity import HISTORY_SIZE, IST
 from iitkqc.editorial.duplicates import content_key
 from iitkqc.editorial.topics import IITK_CONTENT_CATEGORIES
 from iitkqc.integrations.queue_tab import QueueEntry, QueueTab
-from iitkqc.integrations.reserve import stage_reserve
+from iitkqc.integrations.reserve import RESERVE_HEADERS, RESERVE_TAB, stage_reserve
 from iitkqc.models import Confession
 
 HISTORY_TAB = "QC feed history"
@@ -233,7 +233,25 @@ class SubmissionSheet:
                 for row in texts:
                     self._remember_history(_value(row, 1))
 
-    def pending_submissions(self) -> list[Confession]:
+    def _queued_reserves(self) -> set[tuple[str, str]]:
+        """Match a staged copy by the original instant and exact submission text."""
+        try:
+            tab = self._book.worksheet(RESERVE_TAB)
+        except gspread.WorksheetNotFound:
+            return set()
+        rows = tab.get_all_values(value_render_option=ValueRenderOption.formula)
+        if tab.id == self._form.id or not rows or tuple(rows[0]) != RESERVE_HEADERS:
+            return set()
+        queued = set()
+        for row in rows[1:]:
+            if len(row) != 3 or row[2] != "queued" or not isinstance(row[1], str):
+                continue
+            stamp = submission_time(row[0], self._book.timezone, self._book.locale)
+            if stamp:
+                queued.add((stamp, row[1]))
+        return queued
+
+    def pending_submissions(self, *, nightly: bool = False) -> list[Confession]:
         """Match decisions to submissions before using current row numbers for writes."""
         with _sheet_operation("read submissions"):
             self.published_content = {}
@@ -282,6 +300,7 @@ class SubmissionSheet:
                 ),
                 default=None,
             )
+            queued = self._queued_reserves() if nightly and source_keys else set()
             manual, regular = [], []
             seen_sources = set()
             for number, key in source_keys.items():
@@ -295,11 +314,21 @@ class SubmissionSheet:
                 if status == "1" or entry and entry.state == "published":
                     self._remember_history(text, "1", number)
                     continue
-                if status or entry and entry.state == "skipped" or repeated_source:
+                if status or repeated_source:
                     if status not in {"", "0"}:
                         self._remember_history(text, status, number)
                     continue
                 date = submitted[number]
+                from_reserve = (date, text) in queued and not priority
+                if entry and entry.state == "skipped":
+                    if not (
+                        from_reserve
+                        and entry.decision == "low_score"
+                        and entry.content_key == content_keys[number]
+                        and not entry.attempts
+                    ):
+                        continue
+                    entry = QueueEntry(number, date, source_key=key)
                 if entry is None:
                     # Existing v1 evaluations bound the one-time recovery. A newer form
                     # response remains new even if archiving moved it above the old floor.
@@ -318,7 +347,9 @@ class SubmissionSheet:
                         continue
                     entry = replace(entry, state="pending")
                 self.queue_entries[number] = entry
-                post = Confession(_value(row, 1), number, text, force_post=priority)
+                post = Confession(
+                    _value(row, 1), number, text, force_post=priority, from_reserve=from_reserve
+                )
                 (manual if priority else regular).append(post)
             self._sources = {post.row_num: post for post in manual + regular}
             if self._sources:
