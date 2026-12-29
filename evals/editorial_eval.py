@@ -651,7 +651,7 @@ def evaluate(cases: list[Case], reviewer: Any, options: Options) -> dict:
                     if review.category in IITK_CONTENT_CATEGORIES
                     else "unknown",
                     "angle": review.angle
-                    if review.angle in ("humour", "heartfelt", "discussion", "other")
+                    if review.angle in ("humour", "heartfelt", "discussion", "debate", "other")
                     else "unknown",
                     "story_share_candidate": review.story_share_candidate,
                     "presentation": review.presentation.model_dump()
@@ -680,8 +680,14 @@ def evaluate(cases: list[Case], reviewer: Any, options: Options) -> dict:
                 break
             chunk = approved[offset : offset + options.batch_size]
             confessions = [
-                Confession(timestamp="", row_num=case.index, text=case.text, moderation_passed=True)
-                for _, case in chunk
+                Confession(
+                    timestamp="",
+                    row_num=case.index,
+                    text=case.text,
+                    moderation_passed=True,
+                    angle=results[result_index]["observations"][pass_index]["moderation"]["angle"],
+                )
+                for result_index, case in chunk
             ]
 
             def score_batch(confessions=confessions):

@@ -88,15 +88,16 @@ class NvidiaReviewer:
         if (
             result.is_safe
             and not result.safety_issues
-            and (result.angle or "").strip().casefold() == "debate"
+            and (result.angle or "").strip().casefold() in {"discussion", "debate"}
         ):
             check = self._request_json(DEBATE_CHECK_PROMPT, {"text": confession_text}, DebateReview)
             if not check.is_safe:
                 result.safety_issues = ["unclear_safety"]
             result.angle = "debate" if check.is_safe and check.has_competing_views else "discussion"
-            result.caption = ""
-            result.presentation = None
-            result.story_share_candidate = False
+            if result.angle == "debate":
+                result.caption = ""
+                result.presentation = None
+                result.story_share_candidate = False
         if result.safety_issues:
             result.is_safe = False
             result.rejection_reason = result.safety_issues[0].replace("_", " ")
@@ -121,9 +122,12 @@ class NvidiaReviewer:
         if any(item.moderation_passed is not True for item in confessions):
             raise RuntimeError("Cannot rank a submission without moderation approval.")
 
-        candidates = [
-            {"id": index, "text": item.text} for index, item in enumerate(confessions, start=1)
-        ]
+        candidates = []
+        for index, item in enumerate(confessions, start=1):
+            candidate = {"id": index, "text": item.text}
+            if item.angle == "debate":
+                candidate["verified_debate"] = True
+            candidates.append(candidate)
         result = self._request_json(
             SCORING_PROMPT, {"candidates": candidates}, ConfessionSelectionResponse
         )

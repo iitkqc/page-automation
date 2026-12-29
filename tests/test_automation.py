@@ -158,6 +158,9 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(self.sheet.queue_entries[11].score, 75)
         self.assertEqual(self.sheet.queue_entries[10].score, 80)
         self.assertEqual(self.create.call_count, 4)
+        payload = json.loads(self.create.call_args.kwargs["messages"][1]["content"])
+        self.assertTrue(payload["candidates"][1]["verified_debate"])
+        self.assertNotIn("verified_debate", payload["candidates"][0])
 
     def test_second_pass_can_reject_a_debate_even_when_manual(self):
         post = row(13, manual=True)
@@ -317,14 +320,15 @@ class AutomationTests(unittest.TestCase):
                 if failure == "load_feed_history":
                     self.sheet.save_feed_history.assert_not_called()
 
-    def test_first_slot_uses_moderation_angle_without_more_model_calls(self):
+    def test_first_slot_uses_discussion_after_the_tradeoff_check(self):
         self.app.max_posts = 1
         reviews = [moderation(c.row_num) for c in self.regular]
         reviews[1]["angle"] = "Discussion"
+        reviews.insert(2, {"is_safe": True, "has_competing_views": False})
         with patch("iitkqc.pipeline.time_slot", return_value="lunch"):
             self.run_batch(self.regular, *reviews, scores(4, 4, 2, 2, 1))
         self.poster.publish_confession.assert_called_once_with(self.regular[1])
-        self.assertEqual(self.create.call_count, 6)
+        self.assertEqual(self.create.call_count, 7)
         self.assertIn("contenders=2 changed=True gap=0.00", self.output.getvalue())
         self.assertNotIn("angle", self.create.call_args.kwargs["messages"][1]["content"])
 
