@@ -5,7 +5,7 @@ import re
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import cached_property
 from hashlib import sha256
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -396,6 +396,15 @@ class SubmissionSheet:
             elif updated != self._queue.entries[key]:
                 self._queue_repairs[source_key] = updated
         return matched
+
+    def published_on(self, day: date) -> bool:
+        """Use confession receipts even when the source row has moved to the archive."""
+        return any(
+            entry.state == "published"
+            and entry.published_at
+            and datetime.fromisoformat(entry.published_at).astimezone(IST).date() == day
+            for entry in self._queue.entries.values()
+        )
 
     @property
     def has_queue_repairs(self) -> bool:

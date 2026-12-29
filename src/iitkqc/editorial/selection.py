@@ -1,12 +1,14 @@
-"""Evaluate a bounded open window and retain eligible runners-up between runs."""
+"""Rank the daytime queue or select the best approved submission from today."""
 
 import json
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import batched
 
 from iitkqc.editorial.cadence import CadenceDecision, cadence_allows_score
 from iitkqc.editorial.diversity import (
     EXCEPTIONAL_SCORE,
+    IST,
     QUALITY_FLOOR,
     REVIEW_FLOOR,
     RankedPost,
@@ -31,6 +33,13 @@ class Selection:
     limit: int
 
 
+def submitted_today(entry: QueueEntry, now: datetime) -> bool:
+    if not entry.submitted_at:
+        return False
+    submitted = datetime.fromisoformat(entry.submitted_at).astimezone(IST)
+    return submitted.date() == now.date() and submitted <= now
+
+
 def select_regular(
     regular: list[Confession],
     entries: dict[int, QueueEntry],
@@ -42,8 +51,16 @@ def select_regular(
     published_texts: list[tuple[int, str]] | None = None,
     unverified_content: dict[str, int] | None = None,
     cadence: CadenceDecision | None = None,
+    nightly_pool: bool = False,
 ) -> Selection:
     """Local exclusions and retained review holds use no model slots."""
+    if nightly_pool and (
+        not cadence
+        or cadence.night_date != now.date()
+        or not cadence.window_open(now)
+        or not cadence.can_publish
+    ):
+        raise ValueError("Nightly selection requires an open evening window.")
     published = published_content or {}
     unverified = unverified_content or {}
     history = list(published_texts or [])
@@ -51,10 +68,14 @@ def select_regular(
     candidates = []
     fresh = []
     excluded = {}
+    skipped = []
     size = 0
     for post in reversed(regular):
         number = post.row_num
         entry = entries[number]
+        today = submitted_today(entry, now)
+        if nightly_pool and not today:
+            continue
         key = content_key(post.text)
         content_changed = bool(entry.content_key and entry.content_key != key)
         legacy_hold = (
@@ -66,11 +87,17 @@ def select_regular(
             and not content_changed
         ):
             continue
+        if entry.decision == "nightly_hold" and not today and not content_changed:
+            entry.decision = "low_score"
+            entry.token = ""
+            skipped.append(number)
+            continue
         score = reviewer.cache.restore(post, entry.token) if entry.token else None
         if (
             score is not None
             and entry.state == "review"
-            and entry.decision in {"", "quality_review"}
+            and not nightly_pool
+            and entry.decision in {"", "quality_review", "nightly_hold"}
             and not cadence_allows_score(score, cadence)
         ):
             continue
@@ -114,20 +141,20 @@ def select_regular(
                     fresh.append(post)
                 else:
                     scores[number] = score
-        if size == WINDOW_SIZE or len(candidates) == MAX_LOCAL_SCAN:
+        if not nightly_pool and (size == WINDOW_SIZE or len(candidates) == MAX_LOCAL_SCAN):
             break
     candidates.reverse()
     fresh.reverse()
 
     approved = moderate(reviewer, fresh, set())
-    for score in reviewer.rank_confessions(approved):
-        post = approved[score.id - 1]
-        scores[post.row_num] = score
-        entries[post.row_num].token = reviewer.cache.encode(post, score)
+    for batch in batched(approved, WINDOW_SIZE):
+        for score in reviewer.rank_confessions(list(batch)):
+            post = batch[score.id - 1]
+            scores[post.row_num] = score
+            entries[post.row_num].token = reviewer.cache.encode(post, score)
 
     ranked = []
     fallback = []
-    skipped = []
     submitted = {}
     for index, post in enumerate(candidates, 1):
         number = post.row_num
@@ -146,6 +173,16 @@ def select_regular(
             entry.state = "review"
             entry.decision = reason
             entry.token = ""
+        elif (
+            cadence
+            and score
+            and 0 < score.weighted_score < REVIEW_FLOOR
+            and submitted_today(entry, now)
+        ):
+            entry.state = "review"
+            entry.decision = "nightly_hold"
+            if nightly_pool:
+                fallback.append(RankedPost(post, score.model_copy(update={"id": index})))
         elif not score or score.weighted_score < REVIEW_FLOOR:
             skipped.append(number)
             entry.token = ""
@@ -154,7 +191,7 @@ def select_regular(
         elif score.weighted_score < QUALITY_FLOOR:
             entry.state = "review"
             entry.decision = "quality_review"
-            if cadence_allows_score(score, cadence):
+            if nightly_pool or cadence_allows_score(score, cadence):
                 fallback.append(RankedPost(post, score.model_copy(update={"id": index})))
                 if entry.submitted_at:
                     submitted[number] = datetime.fromisoformat(entry.submitted_at)
@@ -164,6 +201,30 @@ def select_regular(
             ranked.append(RankedPost(post, score.model_copy(update={"id": index})))
             if entry.submitted_at:
                 submitted[number] = datetime.fromisoformat(entry.submitted_at)
+
+    if nightly_pool:
+        ordered = sorted(
+            ranked + fallback,
+            key=lambda item: (item.score.weighted_score, item.score.sendability),
+            reverse=True,
+        )
+        print(f"Nightly review: candidates={len(candidates)} eligible={len(ordered)}")
+        for item in ordered:
+            if cadence_allows_score(item.score, cadence):
+                return Selection(candidates, [item], skipped, 1)
+            post = item.post
+            entry = entries[post.row_num]
+            if moderate(reviewer, [post], set()):
+                entry.decision = "nightly_approved"
+                return Selection(candidates, [item], skipped, 1)
+            entry.decision = post.review_decision or "unsafe"
+            entry.evaluated_at = now.isoformat(timespec="seconds")
+            entry.category = ""
+            entry.token = ""
+            entry.score = None
+            entry.ratings = ""
+            skipped.append(post.row_num)
+        return Selection(candidates, [], skipped, 0)
 
     ranked = ranked or fallback
     limit = regular_limit(size, ranked)

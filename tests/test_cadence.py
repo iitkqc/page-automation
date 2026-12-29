@@ -13,7 +13,14 @@ NOW = datetime(2026, 12, 23, 19, tzinfo=IST)
 
 class CadenceTests(unittest.TestCase):
     def test_daytime_boundaries_and_confirmed_empty_feed(self):
-        for hour, minute, allowed in ((8, 59, False), (9, 0, True), (20, 59, True), (21, 0, False)):
+        for hour, minute, allowed in (
+            (8, 59, False),
+            (9, 0, True),
+            (20, 59, True),
+            (21, 0, True),
+            (23, 44, True),
+            (23, 45, False),
+        ):
             with self.subTest(hour=hour, minute=minute):
                 now = NOW.replace(hour=hour, minute=minute).astimezone(UTC)
                 result = decide_cadence(now, [])
@@ -21,6 +28,17 @@ class CadenceTests(unittest.TestCase):
                 self.assertEqual(result.reason, "eligible" if allowed else "outside_daytime")
                 self.assertFalse(result.drought)
                 self.assertIsNone(result.last_published_at)
+
+    def test_night_window_uses_ist_and_expires_on_the_original_date(self):
+        now = NOW.replace(hour=21)
+        night = decide_cadence(now.astimezone(UTC), [])
+        self.assertEqual(night.night_date, now.date())
+        self.assertTrue(night.window_open(now))
+        self.assertFalse(night.window_open(now + timedelta(days=1)))
+        self.assertFalse(night.window_open(now.replace(hour=23, minute=45)))
+        self.assertFalse(decide_cadence(NOW, []).window_open(now))
+        self.assertFalse(decide_cadence(now, [NOW + timedelta(minutes=1)]).can_publish)
+        self.assertFalse(decide_cadence(now, [NOW] * 3).can_publish)
 
     def test_daily_cap_uses_ist_dates_and_counts_posts_with_identical_timestamps(self):
         now = NOW

@@ -1,5 +1,15 @@
 # QC decisions and research
 
+## 2026-12-29 · Give each quiet day a final confession selection
+
+**Evidence.** The private queue from December 24 through the evening of December 29 contained one confirmed publication and six low-score decisions, including reserve reviews. A low score used to close the submission before an evening comparison. Some dates also had little intake. These observations describe supply and selection. They cannot predict reach. The December 24 evaluation found safety mistakes among low scorers, so a lower score needs extra review before it can qualify.
+
+**Decision.** From 21:00 through 23:44 IST, check the full queue for a confirmed confession published that calendar day, including receipts for archived submissions. Count every live feed item towards spacing and the daily cap. An editorial carousel alone leaves the confession opportunity open. Give explicit editor picks their usual priority. Otherwise compare all open same-day regular submissions by raw score and sendability. Keep the five-item scoring request size. Give candidates outside ordinary eligibility a second safety check in descending score order. Require a positive score, a valid same-day timestamp, duplicate clearance and both approvals. This exception expires that night. Zero ratings can indicate spam or model instructions. Existing skips stay closed.
+
+**Fallback and limits.** If today has no qualifying entry, try the regular queue and then one reviewed reserve under ordinary thresholds, including the last reserve. Allow one attempt per run. Recheck the feed before attempting publication and warn if supply runs out. A second review uses the same model and can repeat a mistake. Submissions that arrive after the final run, missing receipts for direct posts, runner delays, failed services or an empty safe queue can prevent exact daily coverage. [GitHub describes possible schedule delays](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+
+**Verification and reversal.** Run the [cadence tests](../tests/test_cadence.py) and [multi-run checks](../tests/test_rolling_queue.py). Confirm a feed receipt and an already-published hold on the next check. To reverse, revert this change including the workflow window. Retain all receipts and reconcile outstanding publication attempts. The previous selector applies its usual thresholds to leftover holds.
+
 ## 2026-12-24 · Target two daily feed posts and keep a reviewed reserve
 
 **Sources and limits.** The eight-week submission census contained 271 records across 49 of 56 IST dates. On 13 dates fewer than two submissions arrived, before safety and quality checks. The feed export found 89 actual posts across 32 dates and a 12-day gap. These are observational counts. The highest-performing posts drive a large share of engagement. Compare shares per reach and likes per reach within format and at a fixed post age before attributing changes to cadence. A successful workflow alone says nothing about publication.

@@ -8,6 +8,8 @@ on:
     - cron: '47 9 * * *'
     - cron: '37 12 * * *'
     - cron: '47 14 * * *'
+    - cron: '43 15 * * *'
+    - cron: '7 17 * * *'
   workflow_dispatch:
 
 permissions:
@@ -25,9 +27,9 @@ jobs:
     steps:
       - id: gate
         run: |
-          hour=$(TZ=Asia/Kolkata date +%-H)
-          if ((hour < 9 || hour > 20)); then
-            echo "Publishing run outside the daytime window in India."
+          clock=$(TZ=Asia/Kolkata date +%H%M)
+          if ((10#$clock < 900 || 10#$clock >= 2345)); then
+            echo "Publishing run outside the allowed window in India."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"

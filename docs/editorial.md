@@ -15,10 +15,10 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 ## What happens on each run
 
 1. The safety prompt considers the original text, including identifying clues, before a submission can compete. Approved `Post = 1` rows get priority in sheet order and receive a fresh safety check on every attempt. Rejected priority rows are recorded as skipped after processing. The runner skips repeated text within a run after normalizing case and whitespace.
-2. If slots remain, the runner considers up to five of the oldest open regular entries. The 60-character minimum still applies. Local short-text and duplicate exclusions do not use model-review slots; the local scan is capped at 50 rows. All recognized source tabs contribute published or unverified history for duplicate checks. Cached quality holds enter the window only when they qualify for the daily fallback. Operational holds stay outside it. The private `QC Queue` tab retains good runners-up across runs, including when newer rows have already been published.
+2. During daytime, if slots remain, the runner considers up to five of the oldest open regular entries. The 60-character minimum still applies. Local short-text and duplicate exclusions do not use model-review slots; the local scan is capped at 50 rows. All recognized source tabs contribute published or unverified history for duplicate checks. Cached quality holds enter the window only when they qualify for the daily fallback. Operational holds stay outside it. The private `QC Queue` tab retains good runners-up across runs, including when newer rows have already been published.
 3. An unchanged regular entry can reuse its approved moderation metadata and ratings. The cache is bound to exact text, timestamp, source row, priority flag, model, prompts, approval schema and NVIDIA credential. For an entry open to automatic review, an edit or invalid token requires a fresh safety check and score. One ranking call receives only newly approved text and temporary IDs. A public rejection Story, if proposed, gets a separate safety check on its combined text.
 4. The model returns five integers from 0 to 4 per entry. [Python](../src/iitkqc/models.py) multiplies each by its percentage weight, adds the results and divides by four. For example, `[4, 3, 4, 3, 4]` earns `91.25/100`. The raw score determines eligibility before any age bonus. The runner logs winning ratings without including submission text in the score log. The private queue retains every completed score and its five ratings, including low scores, plus the exclusion or hold decision. Moderation failures have no quality score.
-5. Missing, duplicate or invalid ratings and ambiguous approvals stop publication and leave the batch pending. Eligible entries that lose a close selection remain ready. Unsafe, duplicate, short or below-threshold regular entries become skipped after processing completes. A failed publication consumes one attempt and keeps its record for retry or review.
+5. Missing, duplicate or invalid ratings and ambiguous approvals stop publication and leave the batch pending. Eligible entries that lose a close selection remain ready. Unsafe, duplicate, short and zero-score entries become skipped after processing completes. A failed publication consumes one attempt and keeps its record for retry or review.
 
 | Raw score | Regular selection |
 | --- | --- |
@@ -26,11 +26,15 @@ Instagram head Adam Mosseri said sends carry slightly more weight when reaching 
 | 75 to below 85 | Strong and preferred |
 | 65 to below 75 | Preferred |
 | 50 to below 65 | Fallback when the daily count is below two, no preferred candidate is ready, and both sendability and relatability are at least 2 of 4 |
-| Below 50 | Skip |
+| Below 50 | Hold positive same-day scores for nightly selection. Skip older low scores and all zero scores. |
 
 Safety approval remains mandatory at every score. Manual priority can bypass automatic scoring after fresh safety review. A preferred eligible entry always ranks ahead of fallback entries. The runner attempts one feed post per invocation and uses Instagram's confirmed publication times to pace the feed. See [scheduling and reserve](operations.md#run-a-live-batch).
 
-## Waiting-time priority
+## Nightly selection
+
+When the day has no recorded confession, evaluate all open same-day submissions in scoring batches of up to five. The regular minimum length, safety, duplicate and operational checks apply. Rank by raw score, then sendability, then input order. A candidate outside ordinary eligibility must earn a positive score and pass a second individual safety review. If it fails, try the next candidate. The exception expires that night. Use the ordinary backlog and reserve criteria only if today's pool produces no winner.
+
+## Daytime waiting-time priority
 
 Eligible entries receive an age bonus within their quality tier. Their raw score remains unchanged for reporting.
 

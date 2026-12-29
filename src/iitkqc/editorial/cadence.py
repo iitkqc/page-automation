@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from iitkqc.editorial.diversity import IST, QUALITY_FLOOR, REVIEW_FLOOR
 from iitkqc.models import ConfessionScore
@@ -20,6 +20,17 @@ class CadenceDecision:
     posts_today: int
     last_published_at: datetime | None
     reason: str
+    night_date: date | None = None
+
+    def window_open(self, now: datetime) -> bool:
+        local = now.astimezone(IST)
+        if self.night_date is not None:
+            return local.date() == self.night_date and is_night_window(local)
+        return 9 <= local.hour < 21
+
+
+def is_night_window(local: datetime) -> bool:
+    return time(21) <= local.time() < time(23, 45)
 
 
 def decide_cadence(now: datetime, feed_times: Iterable[datetime]) -> CadenceDecision:
@@ -41,7 +52,8 @@ def decide_cadence(now: datetime, feed_times: Iterable[datetime]) -> CadenceDeci
             last_published_at = published_at
 
     elapsed = now - last_published_at if last_published_at is not None else None
-    if not 9 <= now.hour < 21:
+    night = is_night_window(now)
+    if not night and not 9 <= now.hour < 21:
         reason = "outside_daytime"
     elif posts_today >= DAILY_LIMIT:
         reason = "daily_cap"
@@ -58,6 +70,7 @@ def decide_cadence(now: datetime, feed_times: Iterable[datetime]) -> CadenceDeci
         posts_today=posts_today,
         last_published_at=last_published_at,
         reason=reason,
+        night_date=now.date() if night else None,
     )
 
 

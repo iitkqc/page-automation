@@ -21,6 +21,7 @@ from iitkqc.media.renderer import MediaReviewRequired
 from iitkqc.pipeline import Pipeline
 
 RATINGS = {
+    0: (0, 0, 0, 0, 0),
     41.25: (2, 2, 1, 1, 2),
     48.75: (1, 2, 3, 2, 3),
     50: (2, 2, 2, 2, 2),
@@ -141,6 +142,120 @@ class RollingQueueTests(unittest.TestCase):
             if row[0] == number
         )
 
+    def night(self, feed=()):
+        now = self.now.replace(hour=21, minute=13)
+        self.clock.now.return_value = now
+        self.poster.recent_feed_times.return_value = list(feed)
+        return decide_cadence(now, feed)
+
+    def test_night_selects_best_today_across_batches_before_stronger_backlog(self):
+        backlog = self.submit(90, age=24)
+        self.submit(80, age=12)
+        for _ in range(4):
+            self.submit(50)
+        winner = self.submit(85)
+        self.submit(None)
+        self.assertEqual(self.batch(cadence=self.night()), [winner])
+        self.assertEqual(self.entry(backlog)["state"], "pending")
+        self.assertEqual(self.entry(winner)["state"], "published")
+        self.assertEqual(self.request.call_count, 9)
+
+    def test_daytime_holds_low_scores_for_night_and_rechecks_winner_only(self):
+        runner_up = self.submit(41.25, age=2)
+        winner = self.submit(48.75, age=1)
+        unsafe = self.submit(None)
+        zero = self.submit(0)
+        with patch.object(SubmissionSheet, "stage_reserve", return_value=False):
+            self.assertEqual(self.batch(cadence=decide_cadence(self.now, [])), [])
+        self.assertEqual(self.entry(winner)["decision"], "nightly_hold")
+        self.assertEqual(self.rows[winner - 1][2], "")
+        self.assertEqual(self.entry(unsafe)["state"], "skipped")
+        self.assertEqual(self.entry(zero)["state"], "skipped")
+        self.assertEqual(self.batch(cadence=self.night()), [winner])
+        self.assertEqual(self.request.call_count, 1)
+        self.assertEqual(self.entry(runner_up)["decision"], "nightly_hold")
+        self.clock.now.return_value = self.now + timedelta(days=1)
+        with patch.object(SubmissionSheet, "stage_reserve", return_value=False):
+            self.assertEqual(
+                self.batch(cadence=decide_cadence(self.clock.now.return_value, [])), []
+            )
+        self.assertEqual(self.entry(runner_up)["state"], "skipped")
+        self.request.assert_not_called()
+
+    def test_second_safety_rejection_moves_to_next_today_and_stays_skipped(self):
+        rejected = self.submit(48.75, age=1)
+        approved = self.submit(41.25, age=1)
+        with patch.object(SubmissionSheet, "stage_reserve", return_value=False):
+            self.assertEqual(self.batch(cadence=decide_cadence(self.now, [])), [])
+        self.ratings[self.rows[rejected - 1][1]] = None
+        self.assertEqual(self.batch(cadence=self.night()), [approved])
+        self.assertEqual(self.entry(rejected)["state"], "skipped")
+        self.assertEqual(self.entry(rejected)["token"], "")
+        self.assertEqual(self.entry(rejected)["decision"], "unsafe")
+
+    def test_expired_nightly_holds_leave_all_daytime_slots_available(self):
+        held = [self.submit(41.25, age=1) for _ in range(5)]
+        with patch.object(SubmissionSheet, "stage_reserve", return_value=False):
+            self.assertEqual(self.batch(cadence=decide_cadence(self.now, [])), [])
+        self.now += timedelta(days=1)
+        self.clock.now.return_value = self.now
+        winner = self.submit(85)
+        self.assertEqual(self.batch(cadence=decide_cadence(self.now, [])), [winner])
+        self.assertEqual(self.request.call_count, 2)
+        for number in held:
+            self.assertEqual(self.entry(number)["state"], "skipped")
+
+    def test_night_does_not_reopen_old_skips_duplicates_or_operational_holds(self):
+        self.submit(85, status="0")
+        old = self.submit(85, status="1")
+        copy = self.submit(80)
+        self.rows[copy - 1][1] = self.rows[old - 1][1]
+        held = self.submit(75)
+        self.poster.publish_confession.side_effect = MediaReviewRequired
+        self.assertEqual(self.batch(success=False), [held])
+        self.poster.publish_confession.side_effect = None
+        with patch.object(SubmissionSheet, "stage_reserve", return_value=False):
+            self.assertEqual(self.batch(cadence=self.night()), [])
+        self.request.assert_not_called()
+        self.assertEqual(self.entry(held)["decision"], "media_review")
+        self.assertEqual(self.entry(copy)["decision"], "duplicate")
+
+    def test_night_stops_on_archived_receipt_even_if_instagram_lags(self):
+        first = self.submit(85)
+        self.assertEqual(self.batch(), [first])
+        receipt = self.queue[2]
+        receipt[QUEUE_COLUMNS.index("published_at")] = self.now.isoformat()
+        self.rows.pop()
+        self.submit(90)
+        self.rows[-1][1] += " Different submission."
+        with patch.object(SubmissionSheet, "stage_reserve") as stage:
+            self.assertEqual(self.batch(cadence=self.night()), [])
+        self.request.assert_not_called()
+        stage.assert_not_called()
+
+    def test_night_can_follow_a_non_confession_post_but_holds_on_feed_change(self):
+        winner = self.submit(75)
+        night = self.night([self.now])
+        self.poster.recent_feed_times.return_value = [self.now.replace(hour=21)]
+        self.assertEqual(self.batch(cadence=night), [])
+        self.assertEqual(self.entry(winner)["attempts"], 0)
+        self.assertEqual(self.batch(cadence=self.night([self.now])), [winner])
+
+    def test_no_today_candidate_allows_last_reserve_with_ordinary_checks(self):
+        self.submit(None)
+        self.submit(41.25, age=24)
+
+        def arrive(*, keep_one):
+            self.assertFalse(keep_one)
+            self.submit(75, age=48)
+            return True
+
+        with patch.object(SubmissionSheet, "stage_reserve", side_effect=arrive) as stage:
+            self.assertEqual(self.batch(cadence=self.night()), [4])
+        stage.assert_called_once()
+        self.assertEqual(self.entry(2)["state"], "skipped")
+        self.assertEqual(self.entry(3)["state"], "skipped")
+
     def test_paced_selection_prefers_standard_quality_and_then_uses_the_safe_fallback(self):
         ordinary = self.submit(63.75, age=24)
         strong = self.submit(65)
@@ -154,7 +269,7 @@ class RollingQueueTests(unittest.TestCase):
         self.request.assert_not_called()
 
     def test_drought_does_not_make_a_sub_50_post_eligible(self):
-        weak = self.submit(41.25)
+        weak = self.submit(41.25, age=24)
         ordinary = self.submit(50)
         drought = decide_cadence(self.now, [self.now - timedelta(hours=72)])
         self.assertEqual(self.batch(cadence=drought), [ordinary])

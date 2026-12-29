@@ -3,7 +3,12 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from iitkqc.editorial.cadence import DAILY_TARGET, CadenceDecision, cadence_allows_score
+from iitkqc.editorial.cadence import (
+    DAILY_TARGET,
+    CadenceDecision,
+    cadence_allows_score,
+    decide_cadence,
+)
 from iitkqc.editorial.captions import caption_key
 from iitkqc.editorial.diversity import (
     HISTORY_SIZE,
@@ -15,7 +20,7 @@ from iitkqc.editorial.diversity import (
 )
 from iitkqc.editorial.duplicates import content_key, near_duplicate
 from iitkqc.editorial.review import moderate, review_summary
-from iitkqc.editorial.selection import Selection, select_regular
+from iitkqc.editorial.selection import Selection, select_regular, submitted_today
 from iitkqc.editorial.topics import normalize_category
 from iitkqc.integrations.instagram import InstagramPoster
 from iitkqc.integrations.memory import FeedMemory
@@ -48,18 +53,28 @@ class Pipeline:
             )
             return True
         return self._run(
-            allow_reserve=self.cadence is not None and self.cadence.posts_today < DAILY_TARGET
+            allow_reserve=self.cadence is not None
+            and (self.cadence.night_date is not None or self.cadence.posts_today < DAILY_TARGET)
         )
 
     def _run(self, *, allow_reserve: bool) -> bool:
         submissions = self.sheet.pending_submissions()
+        night = self.cadence.night_date if self.cadence else None
+        if night and self.sheet.published_on(night):
+            print("Nightly check complete. A confession was already published today.")
+            return True
         if not submissions:
             if self.sheet.has_queue_repairs is True:
                 self.sheet.save_queue()
             if allow_reserve and self._stage_reserve():
                 print("Staged one reserve submission for fresh review.")
                 return self._run(allow_reserve=False)
-            print("No pending submissions.")
+            if night:
+                print(
+                    "::warning::No confession published today. No pending or reserve submissions."
+                )
+            else:
+                print("No pending submissions.")
             return True
 
         print(f"Pending submissions: {len(submissions)}")
@@ -131,24 +146,50 @@ class Pipeline:
 
         selection = Selection([], [], [], 0)
         if regular and len(manual) < self.max_posts:
-            selection = select_regular(
-                regular,
-                entries,
-                self.reviewer,
-                seen,
-                now,
-                published_content=published,
-                published_texts=[*history, *((post.row_num, post.text) for post in manual)],
-                unverified_content=unverified,
-                cadence=self.cadence,
-            )
+
+            def evaluate(pool: list[Confession], *, nightly: bool = False) -> Selection:
+                return select_regular(
+                    pool,
+                    entries,
+                    self.reviewer,
+                    seen,
+                    now,
+                    published_content=published,
+                    published_texts=[*history, *((post.row_num, post.text) for post in manual)],
+                    unverified_content=unverified,
+                    cadence=self.cadence,
+                    nightly_pool=nightly,
+                )
+
+            if night:
+                selection = evaluate(regular, nightly=True)
+                regular = [
+                    post for post in regular if not submitted_today(entries[post.row_num], now)
+                ]
+            if not selection.ranked and regular:
+                backlog = evaluate(regular)
+                backlog.skipped.extend(selection.skipped)
+                selection = backlog
 
         self.sheet.save_queue()
         skipped = [*manual_skipped, *selection.skipped]
-        if self.cadence is not None and not 9 <= datetime.now(IST).hour < 21:
+        if self.cadence is not None and not self.cadence.window_open(datetime.now(IST)):
             print("The posting window closed during review.")
             return True
+        if night and skipped:
+            self.sheet.mark_skipped(skipped)
+            skipped = []
         if manual or selection.ranked:
+            if night:
+                feed = self.poster.recent_feed_times()
+                latest = decide_cadence(datetime.now(IST), feed)
+                if (
+                    not latest.can_publish
+                    or latest.night_date != night
+                    or latest.last_published_at != self.cadence.last_published_at
+                ):
+                    print("Nightly hold. Feed or publishing window changed during review.")
+                    return True
             attempted, successful = self.publish_batch(
                 manual, selection.ranked, regular_slots=selection.limit
             )
@@ -165,13 +206,17 @@ class Pipeline:
         if allow_reserve and self._stage_reserve():
             print("Staged one reserve submission for fresh review.")
             return self._run(allow_reserve=False)
-        self._share_summary(selection.candidates)
+        if night:
+            print("::warning::No confession published today. No eligible submission after review.")
+        else:
+            self._share_summary(selection.candidates)
         return True
 
     def _stage_reserve(self) -> bool:
-        if self.cadence is None or not 9 <= datetime.now(IST).hour < 21:
+        if self.cadence is None or not self.cadence.window_open(datetime.now(IST)):
             return False
-        return self.sheet.stage_reserve(keep_one=not self.cadence.drought)
+        keep_one = not self.cadence.drought and self.cadence.night_date is None
+        return self.sheet.stage_reserve(keep_one=keep_one)
 
     def _share_summary(self, candidates: list[Confession]) -> None:
         text = review_summary(candidates)
@@ -277,8 +322,22 @@ class Pipeline:
         ):
             raise RuntimeError("Cannot publish a submission without moderation approval.")
 
-        if any(not cadence_allows_score(item.score, self.cadence) for item in remaining):
-            raise RuntimeError("Cannot automatically publish a below-threshold submission.")
+        for item in remaining:
+            if cadence_allows_score(item.score, self.cadence):
+                continue
+            now = datetime.now(IST)
+            entry = self.sheet.queue_entries[item.post.row_num] if self.cadence else None
+            if not (
+                self.cadence
+                and self.cadence.night_date == now.date()
+                and self.cadence.can_publish
+                and self.cadence.window_open(now)
+                and entry
+                and entry.decision == "nightly_approved"
+                and submitted_today(entry, now)
+                and item.score.weighted_score > 0
+            ):
+                raise RuntimeError("Cannot automatically publish a below-threshold submission.")
 
         recent, writable = self._history()
         attempted: set[int] = set()
